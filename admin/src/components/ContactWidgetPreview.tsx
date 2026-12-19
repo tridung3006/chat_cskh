@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import widgetCss from '../../../widget/src/widget.css?raw';
-import { mountContactWidget } from '../../../widget/src/widget-core.js';
+import { mountContactWidget, ensureContactFontFaces } from '../../../widget/src/widget-core.js';
 import { resolveContactWidget, buildContactWidgetFromAppearance } from '../../../shared/contact-widget.js';
 import type { BotConfig } from '../types';
 
@@ -25,6 +25,7 @@ export function ContactWidgetPreview({ config, device, widgetId = 'preview', sta
 
   useEffect(() => {
     const container = hostRef.current; if (!container) return;
+    ensureContactFontFaces(document, window.location.origin);
     const host = document.createElement('div');
     host.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;';
     container.append(host);

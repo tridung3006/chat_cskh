@@ -55,10 +55,9 @@ export const CHANNEL_ICON_MODES = [
   { value: 'full_image', label: 'Full Image', description: 'Dùng toàn bộ ảnh upload làm button.' },
   { value: 'transparent', label: 'Transparent', description: 'Logo trên nền trong suốt.' }
 ];
-export const MOBILE_LABEL_MODES = [
-  { value: 'show_labels', label: 'Hiện icon + tên kênh' },
-  { value: 'icon_only', label: 'Chỉ hiện icon' },
-  { value: 'tap_to_reveal', label: 'Chạm lần đầu hiện tên' }
+export const CHANNEL_ICON_COLOR_MODES = [
+  { value: 'original', label: 'Giữ màu gốc của ảnh' },
+  { value: 'monochrome', label: 'Đơn sắc bằng CSS mask' }
 ];
 export const DEEP_LINK_PROTOCOLS = ['tel:', 'mailto:', 'sms:', 'whatsapp:', 'zalo:', 'fb-messenger:', 'tg:', 'viber:', 'line:', 'weixin:'];
 
@@ -107,11 +106,13 @@ export const DEFAULT_LAUNCHER = {
 };
 export const DEFAULT_CHANNEL_DEFAULTS = {
   buttonSize: 56, borderRadius: 9999, fontSize: 13.5, fontWeight: 600, textColor: '#ffffff',
-  backgroundColor: '#17191d', hoverBackgroundColor: '#2b3038', logoSize: 26, logoPadding: 8,
-  shadow: 'soft', hoverEffect: 'expand', gap: 12
+  backgroundColor: '#17191d', hoverBackgroundColor: '#2b3038', iconColor: '#ffffff',
+  logoSize: 30, logoPadding: 8, labelPaddingX: 16, shadow: 'soft', hoverEffect: 'expand', gap: 12
 };
 export const DEFAULT_ANIMATION = { enabled: true, durationMs: 300, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' };
-export const DEFAULT_MOBILE = { labelMode: 'show_labels' };
+// Mobile luôn hiển thị icon tròn và chạm một lần để hành động. Giữ khóa để tương thích
+// cấu hình cũ nhưng chuẩn hóa mọi giá trị cũ (show_labels/tap_to_reveal) về icon_only.
+export const DEFAULT_MOBILE = { labelMode: 'icon_only' };
 
 const template = ({ id, name, label, description, actionType, icon, backgroundColor, hoverBackgroundColor, textColor, urlPlaceholder = '' }) => ({
   id, name, label, description, actionType, icon, backgroundColor, hoverBackgroundColor: hoverBackgroundColor || darkenColor(backgroundColor, 0.14),
@@ -141,8 +142,8 @@ export function templateToChannel(templateId, { title = 'Trợ lý AI' } = {}) {
   return {
     id: makeContactId('ch'), name: t.id === 'ai_chat' ? 'Trợ lý AI' : t.name, label: t.id === 'ai_chat' ? (title || t.label) : t.label, enabled: true,
     action: { type: t.actionType, url: '', openInNewTab: actionOpenInNewTab(t.actionType) },
-    icon: { source: 'builtin', icon: t.icon, assetId: null, url: '', fit: 'contain', size: null, padding: null, mode: 'with_background' },
-    style: { backgroundColor: t.backgroundColor, hoverBackgroundColor: t.hoverBackgroundColor, textColor: t.textColor },
+    icon: { source: 'builtin', icon: t.icon, assetId: null, url: '', fit: 'contain', size: null, padding: null, mode: 'with_background', colorMode: 'original' },
+    style: { backgroundColor: t.backgroundColor, hoverBackgroundColor: t.hoverBackgroundColor, textColor: t.textColor, iconColor: t.textColor },
     visibility: { desktop: true, mobile: true }
   };
 }
@@ -151,8 +152,8 @@ export function defaultAiChannel({ title = 'Trợ lý AI', primaryColor = '#1f4e
   return {
     id: makeContactId('ch'), name: 'Trợ lý AI', label: title || 'Trợ lý AI', enabled: true,
     action: { type: 'ai_chat', url: '', openInNewTab: false },
-    icon: avatarAssetId ? { source: 'upload', icon: 'chat', assetId: avatarAssetId, url: '', fit: 'contain', size: null, padding: null, mode: 'with_background' } : { source: 'builtin', icon: 'chat', assetId: null, url: '', fit: 'contain', size: null, padding: null, mode: 'with_background' },
-    style: { backgroundColor: bg, hoverBackgroundColor: darkenColor(bg, 0.14), textColor: pickTextColor(bg) },
+    icon: { source: avatarAssetId ? 'upload' : 'builtin', icon: 'chat', assetId: avatarAssetId || null, url: '', fit: 'contain', size: null, padding: null, mode: 'with_background', colorMode: 'original' },
+    style: { backgroundColor: bg, hoverBackgroundColor: darkenColor(bg, 0.14), textColor: pickTextColor(bg), iconColor: pickTextColor(bg) },
     visibility: { desktop: true, mobile: true }
   };
 }
@@ -175,9 +176,9 @@ export function legacyChannelToContactChannel(channel) {
   ch.name = channel.label || t.name; ch.label = channel.label || t.label; ch.enabled = channel.enabled !== false;
   ch.action = { type: t.actionType, url: channel.href || '', openInNewTab: actionOpenInNewTab(t.actionType) };
   if (channel.iconUrl) {
-    ch.icon = { source: 'url', icon: channel.icon || t.icon, assetId: null, url: channel.iconUrl, fit: 'contain', size: null, padding: null, mode: 'with_background' };
+    ch.icon = { source: 'url', icon: channel.icon || t.icon, assetId: null, url: channel.iconUrl, fit: 'contain', size: null, padding: null, mode: 'with_background', colorMode: 'original' };
   } else {
-    ch.icon = { source: 'builtin', icon: CONTACT_ICON_NAMES.includes(channel.icon) ? channel.icon : t.icon, assetId: null, url: '', fit: 'contain', size: null, padding: null, mode: 'with_background' };
+    ch.icon = { source: 'builtin', icon: CONTACT_ICON_NAMES.includes(channel.icon) ? channel.icon : t.icon, assetId: null, url: '', fit: 'contain', size: null, padding: null, mode: 'with_background', colorMode: 'original' };
   }
   if (!channel.href) ch.enabled = false;
   return ch;
@@ -256,18 +257,19 @@ function cleanAction2(raw, prev) {
 function parseStyleOverrides(raw) {
   if (!isObject(raw)) return {};
   const out = {};
-  for (const key of ['backgroundColor', 'hoverBackgroundColor', 'textColor']) if (HEX.test(raw[key] || '')) out[key] = raw[key].toLowerCase();
+  for (const key of ['backgroundColor', 'hoverBackgroundColor', 'textColor', 'iconColor']) if (HEX.test(raw[key] || '')) out[key] = raw[key].toLowerCase();
   if (Number.isFinite(Number(raw.fontSize))) out.fontSize = numIn(raw.fontSize, 10, 20, 13.5);
   if (Number.isFinite(Number(raw.fontWeight))) out.fontWeight = intIn(raw.fontWeight, 400, 800, 600);
   if (Number.isFinite(Number(raw.buttonSize))) out.buttonSize = intIn(raw.buttonSize, 32, 96, 56);
   if (Number.isFinite(Number(raw.borderRadius))) out.borderRadius = intIn(raw.borderRadius, 0, 9999, 9999);
+  if (Number.isFinite(Number(raw.labelPaddingX))) out.labelPaddingX = intIn(raw.labelPaddingX, 4, 48, 16);
   if (SHADOW_OPTIONS.some(item => item.value === raw.shadow)) out.shadow = raw.shadow;
   if (HOVER_EFFECT_OPTIONS.some(item => item.value === raw.hoverEffect)) out.hoverEffect = raw.hoverEffect;
   return out;
 }
 function cleanIcon(raw, prev) {
   const source = isObject(raw) ? raw : {};
-  const base = prev || { source: 'builtin', icon: 'link', assetId: null, url: '', fit: 'contain', size: null, padding: null, mode: 'with_background' };
+  const base = prev || { source: 'builtin', icon: 'link', assetId: null, url: '', fit: 'contain', size: null, padding: null, mode: 'with_background', colorMode: 'original' };
   const nextSource = ['builtin', 'upload', 'url'].includes(source.source) ? source.source : base.source;
   let url = txt(source.url, 1000, base.url || '');
   if (nextSource === 'url') { try { const u = new URL(url); url = ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password ? u.href : ''; } catch { url = ''; } }
@@ -285,7 +287,9 @@ function cleanIcon(raw, prev) {
     fit: source.fit === 'cover' ? 'cover' : 'contain',
     size: optionalNumber(source.size, base.size ?? null, 12, 64),
     padding: optionalNumber(source.padding, base.padding ?? null, 0, 28),
-    mode: CHANNEL_ICON_MODES.some(item => item.value === source.mode) ? source.mode : base.mode || 'with_background'
+    mode: CHANNEL_ICON_MODES.some(item => item.value === source.mode) ? source.mode : base.mode || 'with_background',
+    colorMode: CHANNEL_ICON_COLOR_MODES.some(item => item.value === source.colorMode)
+      ? source.colorMode : (CHANNEL_ICON_COLOR_MODES.some(item => item.value === base.colorMode) ? base.colorMode : 'original')
   };
 }
 function cleanChannel(raw, prev, usedIds) {
@@ -343,7 +347,10 @@ function cleanChannelDefaults(raw, prev) {
     buttonSize: intIn(source.buttonSize, 32, 96, base.buttonSize), borderRadius: intIn(source.borderRadius, 0, 9999, base.borderRadius),
     fontSize: numIn(source.fontSize, 10, 20, base.fontSize), fontWeight: intIn(source.fontWeight, 400, 800, base.fontWeight),
     textColor: pickColor('textColor'), backgroundColor: pickColor('backgroundColor'), hoverBackgroundColor: pickColor('hoverBackgroundColor'),
+    // Cấu hình cũ chưa có iconColor dùng màu chữ để icon thư viện giữ nguyên màu đã cấu hình.
+    iconColor: has(source, 'iconColor') ? pickColor('iconColor') : color(source.textColor, base.iconColor),
     logoSize: intIn(source.logoSize, 12, 64, base.logoSize), logoPadding: intIn(source.logoPadding, 0, 28, base.logoPadding),
+    labelPaddingX: intIn(source.labelPaddingX, 4, 48, base.labelPaddingX),
     shadow: pickStr('shadow', SHADOW_OPTIONS.map(item => item.value)), hoverEffect: pickStr('hoverEffect', HOVER_EFFECT_OPTIONS.map(item => item.value)),
     gap: intIn(source.gap, 2, 40, base.gap)
   };
@@ -357,9 +364,7 @@ function cleanAnimation(raw, prev) {
   };
 }
 function cleanMobile(raw, prev) {
-  const source = isObject(raw) ? raw : {};
-  const base = prev || DEFAULT_MOBILE;
-  return { labelMode: MOBILE_LABEL_MODES.some(item => item.value === source.labelMode) ? source.labelMode : base.labelMode };
+  return { labelMode: 'icon_only' };
 }
 
 export function normalizeContactWidget(raw, base, { title = 'Trợ lý AI', primaryColor = '#1f4ed8', avatarAssetId = null } = {}) {
@@ -382,22 +387,27 @@ export function normalizeContactWidget(raw, base, { title = 'Trợ lý AI', prim
 // Trả về cấu hình runtime đã resolve inheritance: channel.style = widget defaults + channel overrides.
 export function resolveContactWidget(raw, { assetUrl = id => '' } = {}) {
   const widget = deepClone(raw || buildDefaultContactWidget({}));
-  const defaults = widget.channelDefaults || deepClone(DEFAULT_CHANNEL_DEFAULTS);
+  const storedDefaults = widget.channelDefaults && typeof widget.channelDefaults === 'object' ? widget.channelDefaults : {};
+  const defaults = { ...deepClone(DEFAULT_CHANNEL_DEFAULTS), ...storedDefaults };
+  if (!has(storedDefaults, 'iconColor')) defaults.iconColor = color(storedDefaults.textColor, DEFAULT_CHANNEL_DEFAULTS.iconColor);
   widget.launcher = { ...deepClone(DEFAULT_LAUNCHER), ...(widget.launcher || {}) };
   widget.launcher.iconUrl = widget.launcher.iconAssetId ? assetUrl(widget.launcher.iconAssetId) : '';
   widget.launcher.openIconUrl = widget.launcher.openAssetId ? assetUrl(widget.launcher.openAssetId) : '';
   widget.channelDefaults = defaults;
   widget.animation = { ...deepClone(DEFAULT_ANIMATION), ...(widget.animation || {}) };
-  widget.mobile = { ...deepClone(DEFAULT_MOBILE), ...(widget.mobile || {}) };
+  widget.mobile = deepClone(DEFAULT_MOBILE);
   widget.channels = (widget.channels || []).map(channel => {
-    const icon = { ...(channel.icon || {}) };
+    const icon = { colorMode: 'original', ...(channel.icon || {}) };
     if (icon.source === 'upload') icon.url = icon.assetId ? assetUrl(icon.assetId) : '';
     icon.size = icon.size ?? defaults.logoSize;
     icon.padding = icon.padding ?? defaults.logoPadding;
+    const rawStyle = channel.style && typeof channel.style === 'object' ? channel.style : {};
+    const style = { ...defaults, ...rawStyle };
+    if (!has(rawStyle, 'iconColor') && rawStyle.textColor) style.iconColor = rawStyle.textColor;
     return {
       ...channel,
       icon,
-      style: { ...defaults, ...(channel.style || {}) }
+      style
     };
   });
   return widget;

@@ -13,15 +13,25 @@ test('Contact Widget defaults: multi-channel launcher, AI channel and three-leve
   assert.equal(DEFAULT_LAUNCHER.width, 64);
   assert.equal(DEFAULT_LAUNCHER.backgroundColor, '#16181d');
   assert.equal(DEFAULT_CHANNEL_DEFAULTS.buttonSize, 56);
+  assert.equal(DEFAULT_CHANNEL_DEFAULTS.logoSize, 30);
+  assert.equal(DEFAULT_CHANNEL_DEFAULTS.logoPadding, 8);
+  assert.equal(DEFAULT_CHANNEL_DEFAULTS.iconColor, '#ffffff');
+  assert.equal(DEFAULT_CHANNEL_DEFAULTS.textColor, '#ffffff');
+  assert.equal(DEFAULT_CHANNEL_DEFAULTS.fontWeight, 600);
+  assert.equal(DEFAULT_CHANNEL_DEFAULTS.labelPaddingX, 16);
+  const logoPercent = DEFAULT_CHANNEL_DEFAULTS.logoSize / DEFAULT_CHANNEL_DEFAULTS.buttonSize * 100;
+  assert.ok(logoPercent >= 50 && logoPercent <= 55, `default logo is approx 50–55% of the button (got ${logoPercent}%)`);
   assert.equal(DEFAULT_ANIMATION.durationMs, 300);
   assert.equal(DEFAULT_ANIMATION.easing, 'cubic-bezier(0.22, 1, 0.36, 1)');
-  assert.equal(DEFAULT_MOBILE.labelMode, 'show_labels');
+  assert.equal(DEFAULT_MOBILE.labelMode, 'icon_only');
   const base = buildDefaultContactWidget({ title: 'Trợ lý Alpha', primaryColor: '#1f4ed8' });
   assert.equal(base.mode, 'multi_channel');
   assert.equal(base.channels.length, 1);
   assert.equal(base.channels[0].action.type, 'ai_chat');
   assert.equal(base.channels[0].label, 'Trợ lý Alpha');
   assert.equal(base.channels[0].style.backgroundColor, '#1f4ed8');
+  assert.equal(base.channels[0].style.iconColor, '#ffffff');
+  assert.equal(base.channels[0].icon.colorMode, 'original');
   assert.deepEqual(Object.keys(base).sort(), ['animation', 'channelDefaults', 'channels', 'launcher', 'mobile', 'mode']);
 });
 
@@ -50,6 +60,7 @@ test('Contact Widget normalization preserves old channels, unlimited channel lis
   assert.equal(legacy.channels[2].enabled, false);
   assert.equal(legacy.channels[2].icon.source, 'url');
   assert.equal(legacy.channels[2].icon.url, '/api/public/assets/w_demo/abc');
+  assert.ok(legacy.channels.every(channel => channel.icon.colorMode === 'original'));
 
   // Add 20 arbitrary channels; no hard slice(0, 10) cap may remain.
   const raw = deepClone(legacy);
@@ -59,7 +70,7 @@ test('Contact Widget normalization preserves old channels, unlimited channel lis
     const channel = templateToChannel('custom', {});
     channel.id = `many-${index}`; channel.name = `Kênh ${index}`; channel.label = `Liên hệ ${index}`;
     channel.action = { type: 'external_url', url: `https://example.com/contact-${index}`, openInNewTab: true };
-    if (index === 0) { channel.style.buttonSize = 64; channel.icon.size = 30; channel.icon.padding = 4; channel.style.textColor = '#111827'; }
+    if (index === 0) { channel.style.buttonSize = 64; channel.icon.size = 34; channel.icon.padding = 4; channel.style.textColor = '#111827'; channel.style.iconColor = '#123456'; channel.style.labelPaddingX = 24; channel.icon.colorMode = 'monochrome'; }
     else { channel.style = {}; channel.icon.size = null; channel.icon.padding = null; }
     return channel;
   }));
@@ -76,12 +87,54 @@ test('Contact Widget normalization preserves old channels, unlimited channel lis
   assert.equal(inherited.icon.padding, resolved.channelDefaults.logoPadding);
   assert.equal(custom.style.buttonSize, 64, 'channel-level override survives widget change');
   assert.equal(custom.style.textColor, '#111827');
-  assert.equal(custom.icon.size, 30);
+  assert.equal(custom.icon.size, 34);
   assert.equal(custom.icon.padding, 4);
+  assert.equal(custom.style.iconColor, '#123456');
+  assert.equal(custom.style.labelPaddingX, 24);
+  assert.equal(custom.icon.colorMode, 'monochrome');
+  assert.equal(inherited.style.iconColor, DEFAULT_CHANNEL_DEFAULTS.iconColor);
+  assert.equal(inherited.style.labelPaddingX, DEFAULT_CHANNEL_DEFAULTS.labelPaddingX);
   assert.equal(resolved.channels[0].icon.url, '/api/public/assets/w_demo/avatar-asset');
   const uploaded = normalized.channels.find(channel => channel.id === 'many-2');
   uploaded.icon = { source: 'upload', assetId: 'asset-xyz', url: '', fit: 'contain', size: null, padding: null, mode: 'with_background' };
   assert.equal(resolveContactWidget(normalized, { assetUrl: id => `/asset/${id}` }).channels.find(channel => channel.id === 'many-2').icon.url, '/asset/asset-xyz');
+});
+
+test('Mobile config always normalizes to icon-only; legacy labels/tap_to_reveal are ignored; icon color mode falls back safely', () => {
+  const base = buildDefaultContactWidget({ title: 'Bot' });
+  for (const labelMode of ['show_labels', 'tap_to_reveal', 'icon_only', '__bad__', undefined]) {
+    const normalized = normalizeContactWidget({ ...deepClone(base), mobile: { labelMode } }, base);
+    assert.deepEqual(normalized.mobile, { labelMode: 'icon_only' }, `legacy mobile labelMode ${String(labelMode)} must not open labels`);
+  }
+  const mono = deepClone(base); mono.channels[0].icon.colorMode = 'monochrome'; mono.channels[0].icon.size = 30;
+  const normalizedMono = normalizeContactWidget(mono, base);
+  assert.equal(normalizedMono.channels[0].icon.colorMode, 'monochrome');
+  const invalid = deepClone(base); invalid.channels[0].icon.colorMode = 'rainbow';
+  assert.equal(normalizeContactWidget(invalid, base).channels[0].icon.colorMode, 'original');
+  // Bot cấu hình cũ chưa có iconColor: giữ màu icon theo màu chữ đã cấu hình; khi đã có iconColor thì tôn trọng nó.
+  const oldConfig = deepClone(base);
+  oldConfig.channelDefaults = { ...DEFAULT_CHANNEL_DEFAULTS, textColor: '#111827' }; delete oldConfig.channelDefaults.iconColor; delete oldConfig.channelDefaults.labelPaddingX;
+  const migrated = normalizeContactWidget(oldConfig, base);
+  assert.equal(migrated.channelDefaults.iconColor, '#111827');
+  assert.equal(migrated.channelDefaults.labelPaddingX, DEFAULT_CHANNEL_DEFAULTS.labelPaddingX);
+  const explicit = deepClone(base); explicit.channelDefaults.iconColor = '#facc15'; explicit.channelDefaults.textColor = '#111827';
+  assert.equal(normalizeContactWidget(explicit, base).channelDefaults.iconColor, '#facc15');
+  // Override màu/đệm chỉ lưu ở channel; kênh khác kế thừa cấp widget.
+  explicit.channels[0].style = { iconColor: '#0f766e', labelPaddingX: 22 };
+  const r = resolveContactWidget(normalizeContactWidget(explicit, base));
+  assert.equal(r.channels[0].style.iconColor, '#0f766e');
+  assert.equal(r.channels[0].style.labelPaddingX, 22);
+  // Bản publish cũ chưa có iconColor/labelPaddingX vẫn hiển thị icon thư viện theo màu chữ đã cấu hình.
+  const oldPublished = deepClone(base);
+  oldPublished.channelDefaults = { ...DEFAULT_CHANNEL_DEFAULTS, textColor: '#111827' };
+  delete oldPublished.channelDefaults.iconColor; delete oldPublished.channelDefaults.labelPaddingX;
+  oldPublished.channels[0].style = { textColor: '#111827' };
+  const resolvedOld = resolveContactWidget(oldPublished);
+  assert.equal(resolvedOld.channelDefaults.iconColor, '#111827');
+  assert.equal(resolvedOld.channelDefaults.labelPaddingX, DEFAULT_CHANNEL_DEFAULTS.labelPaddingX);
+  assert.equal(resolvedOld.channels[0].icon.colorMode, 'original');
+  assert.equal(resolvedOld.channels[0].style.iconColor, '#111827');
+  assert.equal(resolvedOld.mobile.labelMode, 'icon_only');
 });
 
 test('Contact action destinations are scheme-safe and support every required action type', () => {

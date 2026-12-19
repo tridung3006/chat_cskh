@@ -73,6 +73,11 @@ export function serializeBot(row, access = { accessLevel: 'editor', canManage: t
     .map(item => ({ origin: item.origin, lastConnectedAt: item.last_connected_at, lastCheckedAt: item.last_checked_at, createdAt: item.created_at }));
   let draftKeyLast4 = null;
   if (draft.ai.keyId) draftKeyLast4 = db.prepare('SELECT last4 FROM bot_ai_keys WHERE id = ? AND bot_id = ?').get(draft.ai.keyId, row.id)?.last4 || null;
+  const assetMeta = {};
+  for (const asset of db.prepare("SELECT id, meta_json FROM bot_assets WHERE bot_id = ? AND meta_json <> '{}'").all(row.id)) {
+    const meta = parseJson(asset.meta_json, null);
+    if (meta && typeof meta === 'object' && Object.keys(meta).length) assetMeta[asset.id] = meta;
+  }
   return {
     id: row.id,
     widgetId: row.widget_id,
@@ -90,6 +95,7 @@ export function serializeBot(row, access = { accessLevel: 'editor', canManage: t
     draftConfig: draft,
     draftUpdatedAt: db.prepare('SELECT updated_at FROM bot_configs WHERE bot_id = ?').get(row.id)?.updated_at || row.updated_at,
     assetUrls: assetUrls(row.widget_id, draft),
+    assetMeta,
     draftKeyLast4,
     domains,
     knowledge: knowledgeSummary(row),
@@ -317,7 +323,7 @@ export function duplicateBot(botRow, user, ip = null) {
     }
     db.prepare('INSERT INTO bot_configs(bot_id, draft_json, updated_by, updated_at) VALUES (?, ?, ?, ?)').run(id, JSON.stringify(copyConfig), user?.id || null, t);
     for (const asset of copiedAssets) {
-      db.prepare('INSERT INTO bot_assets(id, bot_id, kind, mime, file_name, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(asset.newAssetId, id, asset.kind, asset.mime, asset.newFileName, t);
+      db.prepare('INSERT INTO bot_assets(id, bot_id, kind, mime, file_name, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(asset.newAssetId, id, asset.kind, asset.mime, asset.newFileName, asset.meta_json || '{}', t);
     }
     for (const domain of db.prepare('SELECT origin FROM bot_domains WHERE bot_id = ?').all(botRow.id)) {
       db.prepare('INSERT INTO bot_domains(bot_id, origin, added_by, created_at) VALUES (?, ?, ?, ?)').run(id, domain.origin, user?.id || null, t);

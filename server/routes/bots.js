@@ -3,7 +3,7 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../config.js';
-import { db, nowIso, audit } from '../db.js';
+import { db, nowIso, audit, parseJson } from '../db.js';
 import { newId } from '../crypto.js';
 import { ApiError, clientIp } from '../security.js';
 import { requireAuth, requireRole, authorizeBot } from '../auth.js';
@@ -194,12 +194,28 @@ router.post('/:id/assets/process', express.raw({ type: 'application/octet-stream
     const dir = path.join(config.dataDir, 'uploads', bot.id);
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(dir, fileName), processed.buffer, { mode: 0o600 });
-    db.prepare('INSERT INTO bot_assets(id, bot_id, kind, mime, file_name, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(assetId, bot.id, kind, processed.mime, fileName, nowIso());
+    db.prepare('INSERT INTO bot_assets(id, bot_id, kind, mime, file_name, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(assetId, bot.id, kind, processed.mime, fileName, JSON.stringify(processed.analysis), nowIso());
     audit({ userId: req.user.id, botId: bot.id, action: 'asset.process', entityType: 'bot_asset', entityId: assetId, details: { kind, sourceMime: mime, width: processed.width, height: processed.height } });
     res.status(201).json({ assetId, url: `/api/public/assets/${bot.widget_id}/${assetId}`, mime: processed.mime, width: processed.width, height: processed.height, analysis: processed.analysis, kind });
   } catch (error) {
     throw new ApiError(400, 'INVALID_IMAGE', sanitizeErrorMessage(error?.message || 'Không xử lý được ảnh.', 300));
   }
+}));
+
+// Metadata cho ảnh đã upload từ bản cũ (chưa có meta_json): phân tích lại từ file nguồn,
+// không sửa ảnh, không xóa nền và không tiết lộ đường dẫn lưu trữ.
+router.get('/:id/assets/:assetId/meta', ah(async (req, res) => {
+  const { bot } = access(req);
+  const asset = db.prepare('SELECT * FROM bot_assets WHERE id = ? AND bot_id = ?').get(req.params.assetId, bot.id);
+  if (!asset) throw new ApiError(404, 'ASSET_NOT_FOUND', 'Không tìm thấy ảnh của chatbot này.');
+  let meta = parseJson(asset.meta_json, {});
+  if (!meta || typeof meta.hasTransparency !== 'boolean') {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(asset.mime)) throw new ApiError(400, 'INVALID_IMAGE', 'Không thể phân tích định dạng ảnh này.');
+    const data = await fs.readFile(path.join(config.dataDir, 'uploads', bot.id, asset.file_name));
+    meta = (await processLogoImage(data, asset.mime)).analysis;
+    db.prepare('UPDATE bot_assets SET meta_json = ? WHERE id = ? AND bot_id = ?').run(JSON.stringify(meta), asset.id, bot.id);
+  }
+  res.json({ assetId: asset.id, meta });
 }));
 
 const imageTypes = {

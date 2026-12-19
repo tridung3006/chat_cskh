@@ -22,8 +22,8 @@ export interface ContactChannel {
 export type ContactWidgetMode = 'multi_channel' | 'ai_chat' | 'contact_only';
 export type ContactActionType = 'ai_chat' | 'external_url' | 'messenger' | 'zalo' | 'whatsapp' | 'phone' | 'email' | 'custom_url' | 'deep_link';
 export interface ContactAction { type: ContactActionType; url: string; openInNewTab: boolean; }
-export interface ContactIconConfig { source: 'builtin' | 'upload' | 'url'; icon: string; assetId: string | null; url: string; fit: 'contain' | 'cover'; size: number | null; padding: number | null; mode: 'with_background' | 'full_image' | 'transparent'; }
-export interface ContactStyleOverrides { backgroundColor?: string; hoverBackgroundColor?: string; textColor?: string; fontSize?: number; fontWeight?: number; buttonSize?: number; borderRadius?: number; shadow?: 'none' | 'soft' | 'medium' | 'strong'; hoverEffect?: 'expand' | 'lift' | 'none'; }
+export interface ContactIconConfig { source: 'builtin' | 'upload' | 'url'; icon: string; assetId: string | null; url: string; fit: 'contain' | 'cover'; size: number | null; padding: number | null; mode: 'with_background' | 'full_image' | 'transparent'; colorMode: 'original' | 'monochrome'; }
+export interface ContactStyleOverrides { backgroundColor?: string; hoverBackgroundColor?: string; textColor?: string; iconColor?: string; fontSize?: number; fontWeight?: number; buttonSize?: number; borderRadius?: number; labelPaddingX?: number; shadow?: 'none' | 'soft' | 'medium' | 'strong'; hoverEffect?: 'expand' | 'lift' | 'none'; }
 export interface ContactWidgetChannel {
   id: string; name: string; label: string; enabled: boolean; action: ContactAction; icon: ContactIconConfig;
   style: ContactStyleOverrides; visibility: { desktop: boolean; mobile: boolean };
@@ -38,12 +38,12 @@ export interface ContactLauncherConfig {
   cornerDesktop: 'left' | 'right'; offsetDesktopX: number; offsetDesktopY: number; cornerMobile: 'left' | 'right'; offsetMobileX: number; offsetMobileY: number;
 }
 export interface ContactChannelDefaults {
-  buttonSize: number; borderRadius: number; fontSize: number; fontWeight: number; textColor: string; backgroundColor: string; hoverBackgroundColor: string;
-  logoSize: number; logoPadding: number; shadow: 'none' | 'soft' | 'medium' | 'strong'; hoverEffect: 'expand' | 'lift' | 'none'; gap: number;
+  buttonSize: number; borderRadius: number; fontSize: number; fontWeight: number; textColor: string; backgroundColor: string; hoverBackgroundColor: string; iconColor: string;
+  logoSize: number; logoPadding: number; labelPaddingX: number; shadow: 'none' | 'soft' | 'medium' | 'strong'; hoverEffect: 'expand' | 'lift' | 'none'; gap: number;
 }
 export interface ContactWidgetConfig {
   mode: ContactWidgetMode; launcher: ContactLauncherConfig; channelDefaults: ContactChannelDefaults;
-  animation: { enabled: boolean; durationMs: number; easing: string; }; mobile: { labelMode: 'show_labels' | 'icon_only' | 'tap_to_reveal'; };
+  animation: { enabled: boolean; durationMs: number; easing: string; }; mobile: { labelMode: 'icon_only'; };
   channels: ContactWidgetChannel[];
 }
 export interface BusinessHours { enabled: boolean; timezone: string; days: number[]; start: string; end: string; }
@@ -79,9 +79,16 @@ export interface BotSummary {
 export interface BotDetail extends BotSummary {
   monthlyBudgetUsd: number; monthlyRequestLimit: number; retentionDays: number;
   draftConfig: BotConfig; draftUpdatedAt: string; assetUrls: { logo: string; avatar: string; launcher: string };
+  assetMeta: Record<string, AssetImageAnalysis>;
   draftKeyLast4: string | null; domains: DomainInfo[];
   accessLevel: 'editor' | 'viewer'; canManage: boolean; canEdit: boolean;
   embedCode?: string; model: string; providerName: string; providerId: string | null;
+}
+export interface AssetImageAnalysis {
+  originalWidth: number; originalHeight: number; trimmedWidth: number; trimmedHeight: number; trimmed: boolean;
+  width: number; height: number; dominantColor: string; averageColor: string; suggestedBackgroundColor: string;
+  suggestedTextColor: string; contrastWithDominant: number; contrastText: number; hasTransparency: boolean;
+  transparentRatio?: number; sourceHasTransparency?: boolean;
 }
 export interface Provider {
   id: string; name: string; type: ProviderType; baseUrl: string; defaultModel: string;

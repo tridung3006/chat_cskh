@@ -39,7 +39,7 @@
   position: absolute; bottom: calc(var(--cs-offset-y) + var(--cs-launcher-h) + 14px); right: var(--cs-offset-x);
   display: flex; flex-direction: column; align-items: flex-end; gap: var(--cs-channel-gap);
   width: max-content; max-width: calc(var(--cs-viewport-width, 100vw) - 20px); max-height: calc(var(--cs-viewport-height, 100dvh) - var(--cs-offset-y) - var(--cs-launcher-h) - 28px);
-  padding: 3px 2px; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding: 3px 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--cs-text) 22%, transparent) transparent;
   pointer-events: none; visibility: hidden; opacity: 0; transition: opacity .14s ease, visibility 0s linear .14s;
 }
@@ -50,6 +50,7 @@
   position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; height: var(--ch-size); width: max-content;
   max-width: var(--ch-size); border-radius: var(--ch-radius); overflow: hidden; background-color: var(--ch-bg); color: var(--ch-text);
   box-shadow: var(--ch-shadow); pointer-events: auto; text-decoration: none; cursor: pointer; opacity: 0; transform: translateY(8px) scale(.96);
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none;
   transition: max-width var(--cs-dur) var(--cs-ease), background-color .16s ease, opacity .14s ease, transform .14s ease, box-shadow .16s ease;
 }
 .cs-channel-btn[data-icon-mode="full_image"] { background-color: transparent; background-image: var(--ch-image); background-size: cover; background-position: center; background-repeat: no-repeat; }
@@ -57,17 +58,15 @@
 .cs-channel-btn[data-icon-mode="full_image"] .cs-channel-icon { opacity: 0; }
 .cs-root[data-menu="true"] .cs-channel-btn { opacity: 1; transform: none; animation: cs-channel-in var(--cs-dur) var(--cs-ease) backwards; animation-delay: var(--ch-delay, 0ms); }
 @keyframes cs-channel-in { from { opacity: 0; transform: translateY(9px) scale(.94); } to { opacity: 1; transform: none; } }
-.cs-channel-icon { width: var(--ch-size); height: var(--ch-size); flex: 0 0 var(--ch-size); display: flex; align-items: center; justify-content: center; padding: var(--ch-logo-padding); pointer-events: none; }
-.cs-channel-icon img, .cs-channel-icon svg { width: var(--ch-logo-size); height: var(--ch-logo-size); max-width: calc(var(--ch-size) - 2 * var(--ch-logo-padding)); max-height: calc(var(--ch-size) - 2 * var(--ch-logo-padding)); object-fit: contain; display: block; flex-shrink: 0; }
-.cs-channel-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 16px; font-size: var(--ch-font-size); font-weight: var(--ch-weight); line-height: 1.2; opacity: 0; transform: translateX(-5px); transition: opacity calc(var(--cs-dur) * .85) var(--cs-ease), transform var(--cs-dur) var(--cs-ease); pointer-events: none; }
-.cs-root[data-mobile-labels="true"] .cs-channel-btn { max-width: var(--ch-max, min(420px, calc(var(--cs-viewport-width, 100vw) - 26px))); }
-.cs-root[data-mobile-labels="true"] .cs-channel-label { opacity: 1; transform: none; }
-.cs-channel-btn.cs-revealed { max-width: var(--ch-max, min(420px, calc(var(--cs-viewport-width, 100vw) - 26px))); }
-.cs-channel-btn.cs-revealed .cs-channel-label { opacity: 1; transform: none; }
+.cs-channel-icon { width: var(--ch-size); height: var(--ch-size); flex: 0 0 var(--ch-size); display: flex; align-items: center; justify-content: center; padding: var(--ch-logo-padding); color: var(--ch-icon-color); border: 0; background: transparent; pointer-events: none; }
+.cs-channel-icon img { width: var(--ch-logo-size); height: var(--ch-logo-size); max-width: calc(var(--ch-size) - 2 * var(--ch-logo-padding)); max-height: calc(var(--ch-size) - 2 * var(--ch-logo-padding)); object-fit: contain; object-position: center; display: block; flex-shrink: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.cs-channel-icon svg { width: var(--ch-logo-size); height: var(--ch-logo-size); max-width: calc(var(--ch-size) - 2 * var(--ch-logo-padding)); max-height: calc(var(--ch-size) - 2 * var(--ch-logo-padding)); display: block; flex-shrink: 0; }
+.cs-channel-icon-mask { display: block; width: var(--ch-logo-size); height: var(--ch-logo-size); max-width: calc(var(--ch-size) - 2 * var(--ch-logo-padding)); max-height: calc(var(--ch-size) - 2 * var(--ch-logo-padding)); flex-shrink: 0; background-color: var(--ch-icon-color); -webkit-mask-image: var(--ch-icon-url); mask-image: var(--ch-icon-url); -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; -webkit-mask-size: contain; mask-size: contain; }
+.cs-channel-label { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 var(--ch-label-pad-x); text-align: center; color: var(--ch-text); font-size: var(--ch-font-size); font-weight: var(--ch-weight); line-height: 1.2; opacity: 0; transform: translateX(-5px); transition: opacity calc(var(--cs-dur) * .6) var(--cs-ease), transform var(--cs-dur) var(--cs-ease); pointer-events: none; }
 @media (hover: hover) and (pointer: fine) {
   .cs-root:not([data-compact="true"]) .cs-channel-btn[data-hover-effect="expand"]:hover,
   .cs-root:not([data-compact="true"]) .cs-channel-btn[data-hover-effect="expand"]:focus-visible {
-    max-width: var(--ch-max, min(420px, calc(var(--cs-viewport-width, 100vw) - 26px))); background-color: var(--ch-hover-bg);
+    max-width: var(--ch-max, min(420px, calc(var(--cs-viewport-width, 100vw) - 26px))); background-color: var(--ch-hover-bg); color: var(--ch-text);
   }
   .cs-root:not([data-compact="true"]) .cs-channel-btn[data-hover-effect="expand"]:hover .cs-channel-label,
   .cs-root:not([data-compact="true"]) .cs-channel-btn[data-hover-effect="expand"]:focus-visible .cs-channel-label { opacity: 1; transform: none; }
@@ -75,6 +74,9 @@
   .cs-root:not([data-compact="true"]) .cs-channel-btn[data-hover-effect="expand"][data-icon-mode="transparent"]:focus-visible { background-color: transparent; }
   .cs-root:not([data-compact="true"]) .cs-channel-btn[data-hover-effect="lift"]:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(15,23,42,.24); }
 }
+/* Mobile: cùng một nút tròn như trạng thái thu gọn của desktop. Không nhãn, không hover giả lập, một chạm là hành động. */
+.cs-root[data-compact="true"] .cs-channel-btn { width: var(--ch-size); max-width: var(--ch-size); }
+.cs-root[data-compact="true"] .cs-channel-label { display: none; }
 
 /* ===== Cửa sổ chatbot AI ===== */
 .cs-window {

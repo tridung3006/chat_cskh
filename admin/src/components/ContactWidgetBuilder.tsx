@@ -1,14 +1,14 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  CheckCircle2, Copy, GripVertical, Layers, Palette, Pencil, Plus, RefreshCw,
+  AlertTriangle, CheckCircle2, Copy, GripVertical, Layers, Palette, Pencil, Plus, RefreshCw,
   Settings2, Smartphone, Sparkles, Trash2, Upload, X
 } from 'lucide-react';
-import { apiUpload } from '../api';
-import type { BotDetail, ContactActionType, ContactIconConfig, ContactStyleOverrides, ContactWidgetChannel, ContactWidgetConfig, ContactWidgetMode } from '../types';
+import { api, apiUpload } from '../api';
+import type { AssetImageAnalysis, BotDetail, ContactActionType, ContactIconConfig, ContactStyleOverrides, ContactWidgetChannel, ContactWidgetConfig, ContactWidgetMode } from '../types';
 import {
   CONTACT_ACTION_TYPES, CONTACT_ICON_NAMES, CONTACT_MODES, CHANNEL_TEMPLATES, CHANNEL_ICON_MODES, IMAGE_MODE_OPTIONS,
-  EASING_OPTIONS, SHADOW_OPTIONS, HOVER_EFFECT_OPTIONS, LAUNCHER_HOVER_OPTIONS, OPEN_EFFECT_OPTIONS, MOBILE_LABEL_MODES,
-  DEFAULT_LAUNCHER, DEFAULT_CHANNEL_DEFAULTS, DEFAULT_ANIMATION, templateToChannel, normalizeActionDestination,
+  CHANNEL_ICON_COLOR_MODES, EASING_OPTIONS, SHADOW_OPTIONS, HOVER_EFFECT_OPTIONS, LAUNCHER_HOVER_OPTIONS, OPEN_EFFECT_OPTIONS,
+  DEFAULT_LAUNCHER, DEFAULT_CHANNEL_DEFAULTS, DEFAULT_ANIMATION, DEFAULT_MOBILE, templateToChannel, normalizeActionDestination,
   actionOpenInNewTab, darkenColor, contrastRatio, makeContactId, deepClone
 } from '../../../shared/contact-widget.js';
 import { ActionMenu, Button, Drawer, Field, IconButton, Modal, Switch, useToast } from '../ui';
@@ -19,11 +19,7 @@ const BUILDER_GROUPS: { id: BuilderGroup; label: string }[] = [
   { id: 'mode', label: 'Chế độ' }, { id: 'launcher', label: 'Nút chính' }, { id: 'channels', label: 'Kênh liên hệ' },
   { id: 'style', label: 'Kiểu dáng kênh' }, { id: 'motion', label: 'Hiệu ứng & Mobile' }, { id: 'position', label: 'Vị trí' }, { id: 'advanced', label: 'Nâng cao' }
 ];
-type UploadAnalysis = {
-  originalWidth: number; originalHeight: number; trimmedWidth: number; trimmedHeight: number; trimmed: boolean;
-  width: number; height: number; dominantColor: string; averageColor: string; suggestedBackgroundColor: string;
-  suggestedTextColor: string; contrastWithDominant: number; contrastText: number; hasTransparency: boolean;
-};
+type UploadAnalysis = AssetImageAnalysis;
 
 const isHex = (value: string) => /^#[0-9a-f]{6}$/i.test(value || '');
 const safeFileMime = (file: File) => file.type || (/\.svg$/i.test(file.name) ? 'image/svg+xml' : /\.png$/i.test(file.name) ? 'image/png' : /\.webp$/i.test(file.name) ? 'image/webp' : /\.jpe?g$/i.test(file.name) ? 'image/jpeg' : 'application/octet-stream');
@@ -46,18 +42,29 @@ function ColorInput({ label, value, onChange, disabled = false, hint }: { label:
 function AnalysisBox({ analysis, onApplyBackground }: { analysis?: UploadAnalysis | null; onApplyBackground?: () => void }) {
   if (!analysis) return null;
   return (
-    <div className="notice info logo-analysis">
-      <Sparkles size={15} aria-hidden />
-      <div style={{ minWidth: 0 }}>
-        <div><strong>Logo đã được tối ưu:</strong> {analysis.originalWidth}×{analysis.originalHeight} → {analysis.width}×{analysis.height}px{analysis.trimmed ? ' · đã cắt khoảng trống thừa' : ''}.</div>
-        <div className="row wrap" style={{ gap: 7, marginTop: 5 }}>
-          <span className="logo-color-chip"><span className="dot" style={{ background: analysis.suggestedBackgroundColor }} />Nền gợi ý {analysis.suggestedBackgroundColor}</span>
-          <span className="logo-color-chip"><span className="dot" style={{ background: analysis.suggestedTextColor }} />Chữ gợi ý {analysis.suggestedTextColor}</span>
-          <span className="muted">Tương phản logo/nền {analysis.contrastWithDominant}:1</span>
-          {onApplyBackground && <Button variant="secondary" size="xs" onClick={onApplyBackground}>Dùng màu nền gợi ý</Button>}
+    <>
+      <div className="notice info logo-analysis">
+        <Sparkles size={15} aria-hidden />
+        <div style={{ minWidth: 0 }}>
+          <div><strong>Logo đã được tối ưu:</strong> {analysis.originalWidth}×{analysis.originalHeight} → {analysis.width}×{analysis.height}px{analysis.trimmed ? ' · đã cắt khoảng trống trong suốt thừa' : ''}.</div>
+          <div className="row wrap" style={{ gap: 7, marginTop: 5 }}>
+            <span className="logo-color-chip"><span className="dot" style={{ background: analysis.suggestedBackgroundColor }} />Nền gợi ý {analysis.suggestedBackgroundColor}</span>
+            <span className="logo-color-chip"><span className="dot" style={{ background: analysis.suggestedTextColor }} />Chữ gợi ý {analysis.suggestedTextColor}</span>
+            <span className="muted">Tương phản logo/nền {analysis.contrastWithDominant}:1</span>
+            {onApplyBackground && <Button variant="secondary" size="xs" onClick={onApplyBackground}>Dùng bộ màu gợi ý</Button>}
+          </div>
         </div>
       </div>
-    </div>
+      {!analysis.hasTransparency && (
+        <div className="notice warning logo-analysis-warning" role="status">
+          <AlertTriangle size={15} aria-hidden />
+          <div style={{ minWidth: 0 }}>
+            <strong>Ảnh upload không có nền trong suốt.</strong>
+            <div>Hệ thống giữ nguyên màu và nền của ảnh (không tự xóa màu trắng) để không làm mất chi tiết logo. Nền đục có thể lộ thành hình vuông trên nút tròn; nên thay bằng PNG có nền trong suốt nếu muốn icon hòa vào màu nút, hoặc chủ động dùng chế độ Full Image / đổi màu nền.</div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -74,6 +81,8 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
   const [uploading, setUploading] = useState<string | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const [resolvedAssetMeta, setResolvedAssetMeta] = useState<Record<string, UploadAnalysis>>({});
+  const requestedAssets = useRef(new Set<string>());
   const launcherFileRef = useRef<HTMLInputElement>(null); const launcherOpenFileRef = useRef<HTMLInputElement>(null); const channelFileRef = useRef<HTMLInputElement>(null);
   const launcher = value.launcher, defaults = value.channelDefaults;
   const set = (patch: Partial<ContactWidgetConfig>) => onChange({ ...value, ...patch });
@@ -83,6 +92,22 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
   const assetUrl = (id: string | null | undefined) => id ? `/api/public/assets/${bot.widgetId}/${id}` : '';
   const launcherIconPreview = launcher.iconAssetId ? assetUrl(launcher.iconAssetId) : '';
   const launcherOpenPreview = launcher.openAssetId ? assetUrl(launcher.openAssetId) : '';
+  const assetAnalysis = (assetId: string | null | undefined): UploadAnalysis | null => assetId ? (uploadAnalysis[`asset:${assetId}`] || resolvedAssetMeta[assetId] || bot.assetMeta?.[assetId] || null) : null;
+  const referencedAssetKey = [...new Set([
+    launcher.iconAssetId, launcher.openAssetId,
+    ...value.channels.filter(channel => channel.icon?.source === 'upload').map(channel => channel.icon.assetId)
+  ].filter((id): id is string => Boolean(id)))].join('|');
+  useEffect(() => {
+    for (const assetId of referencedAssetKey.split('|').filter(Boolean)) {
+      if (assetAnalysis(assetId) || requestedAssets.current.has(assetId)) continue;
+      requestedAssets.current.add(assetId);
+      api<{ meta: UploadAnalysis }>(`/api/bots/${bot.id}/assets/${assetId}/meta`)
+        .then(data => { if (data?.meta) setResolvedAssetMeta(prev => ({ ...prev, [assetId]: data.meta })); })
+        .catch(() => {})
+        .finally(() => { requestedAssets.current.delete(assetId); });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bot.id, bot.assetMeta, uploadAnalysis, resolvedAssetMeta, referencedAssetKey]);
 
   async function uploadProcessed(file: File, kind: string, key: string) {
     const mime = safeFileMime(file);
@@ -91,7 +116,7 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
     setUploading(key);
     try {
       const data = await apiUpload<{ assetId: string; url: string; mime: string; width: number; height: number; analysis: UploadAnalysis }>(`/api/bots/${bot.id}/assets/process?kind=${encodeURIComponent(kind)}`, file, { 'Content-Type': 'application/octet-stream', 'x-file-type': mime, 'x-file-name': encodeURIComponent(file.name) });
-      setUploadAnalysis(prev => ({ ...prev, [key]: data.analysis }));
+      setUploadAnalysis(prev => ({ ...prev, [key]: data.analysis, [`asset:${data.assetId}`]: data.analysis }));
       return data;
     } finally { setUploading(null); }
   }
@@ -108,9 +133,12 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
     if (!file || !channelDraft) return;
     try {
       const data = await uploadProcessed(file, 'contact-channel', `channel:${channelDraft.id}`);
-      const style = channelDraft.style || {};
-      setChannelDraft(prev => prev ? ({ ...prev, icon: { ...prev.icon, source: 'upload', assetId: data.assetId, url: '' }, style: { ...style, backgroundColor: data.analysis.suggestedBackgroundColor, hoverBackgroundColor: darkenColor(data.analysis.suggestedBackgroundColor, 0.14), textColor: data.analysis.suggestedTextColor } }) : prev);
-      toast.success('Đã tối ưu logo, cắt khoảng trống thừa và gợi ý màu nền/chữ. Bạn có thể chỉnh lại.');
+      setChannelDraft(prev => prev ? ({
+        ...prev,
+        icon: { ...prev.icon, source: 'upload', assetId: data.assetId, url: '', colorMode: data.analysis.hasTransparency ? (prev.icon.colorMode || 'original') : 'original' }
+      }) : prev);
+      if (data.analysis.hasTransparency) toast.success('Đã tối ưu logo và giữ nguyên màu gốc/nền trong suốt. Có thể chọn icon đơn sắc bằng CSS mask hoặc dùng bộ màu gợi ý bên dưới.');
+      else toast.info('Đã tải ảnh nhưng ảnh không có nền trong suốt. Ảnh được giữ nguyên; xem cảnh báo bên dưới để chọn ảnh phù hợp.');
     } catch (error) { toast.error(error instanceof Error ? error.message : 'Không thể tải logo.'); }
     finally { if (channelFileRef.current) channelFileRef.current.value = ''; }
   }
@@ -139,6 +167,9 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
     draft.action.url = normalizeActionDestination(draft.action.type, draft.action.url);
     if (draft.enabled && draft.action.type !== 'ai_chat' && !draft.action.url) { setChannelError('Kênh đang bật nhưng chưa có đích liên hệ hợp lệ. Nhập URL/số điện thoại/email đúng định dạng hoặc tắt kênh.'); return; }
     if (draft.action.type === 'ai_chat') { draft.action.url = ''; draft.action.openInNewTab = false; }
+    if (draft.icon.source === 'upload' && draft.icon.colorMode === 'monochrome' && analysisForChannel && !analysisForChannel.hasTransparency) {
+      setChannelError('Ảnh upload không có nền trong suốt nên không thể tạo icon đơn sắc bằng CSS mask. Chọn PNG nền trong suốt hoặc chuyển hiển thị về “Giữ màu gốc”.'); return;
+    }
     const exists = value.channels.some(ch => ch.id === draft.id);
     setChannels(exists ? value.channels.map(ch => ch.id === draft.id ? draft : ch) : [...value.channels, draft]);
     setChannelDraft(null); setChannelError('');
@@ -154,25 +185,35 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
   function onDropChannel(targetIndex: number) { if (dragIndex === null || dragIndex === targetIndex) { setDragIndex(null); setDropIndex(null); return; } const next = [...value.channels]; const [moved] = next.splice(dragIndex, 1); next.splice(targetIndex, 0, moved); setChannels(next); setDragIndex(null); setDropIndex(null); }
   function resetLauncher() { onChange({ ...value, launcher: deepClone(DEFAULT_LAUNCHER) }); setUploadAnalysis(prev => { const next = { ...prev }; delete next.launcher; delete next['launcher-open']; return next; }); toast.info('Đã đặt lại nút liên hệ chính về mặc định. Thay đổi mới chỉ trong bản nháp.'); }
   function resetChannelDefaults() { onChange({ ...value, channelDefaults: deepClone(DEFAULT_CHANNEL_DEFAULTS) }); toast.info('Đã đặt lại kiểu dáng kênh mặc định. Các kênh đang kế thừa sẽ dùng giá trị mới.'); }
-  function resetAnimation() { onChange({ ...value, animation: deepClone(DEFAULT_ANIMATION), mobile: { labelMode: 'show_labels' } }); }
-  function resetAllContact() { onChange({ mode: 'multi_channel', launcher: deepClone(DEFAULT_LAUNCHER), channelDefaults: deepClone(DEFAULT_CHANNEL_DEFAULTS), animation: deepClone(DEFAULT_ANIMATION), mobile: { labelMode: 'show_labels' }, channels: value.channels.map(ch => ({ ...ch, style: {}, icon: { ...ch.icon, size: null, padding: null } })) }); toast.info('Đã đặt lại cấu hình chung của Contact Widget. Danh sách kênh được giữ nguyên.'); }
+  function resetAnimation() { onChange({ ...value, animation: deepClone(DEFAULT_ANIMATION), mobile: deepClone(DEFAULT_MOBILE) }); }
+  function resetAllContact() { onChange({ mode: 'multi_channel', launcher: deepClone(DEFAULT_LAUNCHER), channelDefaults: deepClone(DEFAULT_CHANNEL_DEFAULTS), animation: deepClone(DEFAULT_ANIMATION), mobile: deepClone(DEFAULT_MOBILE), channels: value.channels.map(ch => ({ ...ch, style: {}, icon: { ...ch.icon, size: null, padding: null, colorMode: 'original' } })) }); toast.info('Đã đặt lại cấu hình chung của Contact Widget. Danh sách kênh được giữ nguyên.'); }
 
-  function updateChannelIcon(patch: Partial<ContactIconConfig>) { patchChannelDraft(prev => ({ ...prev, icon: { ...prev.icon, ...patch } })); }
+  function updateChannelIcon(patch: Partial<ContactIconConfig>) {
+    patchChannelDraft(prev => ({ ...prev, icon: {
+      ...prev.icon,
+      ...(patch.source && patch.source !== 'upload' ? { colorMode: 'original' as const } : {}),
+      ...patch
+    } }));
+  }
   function updateChannelStyle(patch: Partial<ContactStyleOverrides>) { patchChannelDraft(prev => ({ ...prev, style: { ...prev.style, ...patch } })); }
   function changeChannelActionType(type: ContactActionType) { patchChannelDraft(prev => ({ ...prev, action: { type, url: type === 'ai_chat' ? '' : '', openInNewTab: actionOpenInNewTab(type) } })); }
   const channelOverrides = channelDraft ? (Object.keys(channelDraft.style || {}).length > 0 || channelDraft.icon.size !== null || channelDraft.icon.padding !== null) : false;
   function setChannelOverrides(enabled: boolean) {
     patchChannelDraft(prev => enabled ? ({ ...prev, style: {
       backgroundColor: prev.style.backgroundColor || defaults.backgroundColor, hoverBackgroundColor: prev.style.hoverBackgroundColor || defaults.hoverBackgroundColor,
-      textColor: prev.style.textColor || defaults.textColor, fontSize: prev.style.fontSize || defaults.fontSize, fontWeight: prev.style.fontWeight || defaults.fontWeight,
-      buttonSize: prev.style.buttonSize || defaults.buttonSize, borderRadius: prev.style.borderRadius ?? defaults.borderRadius, shadow: prev.style.shadow || defaults.shadow, hoverEffect: prev.style.hoverEffect || defaults.hoverEffect
+      textColor: prev.style.textColor || defaults.textColor, iconColor: prev.style.iconColor || prev.style.textColor || defaults.iconColor, fontSize: prev.style.fontSize || defaults.fontSize, fontWeight: prev.style.fontWeight || defaults.fontWeight,
+      buttonSize: prev.style.buttonSize || defaults.buttonSize, borderRadius: prev.style.borderRadius ?? defaults.borderRadius, labelPaddingX: prev.style.labelPaddingX ?? defaults.labelPaddingX, shadow: prev.style.shadow || defaults.shadow, hoverEffect: prev.style.hoverEffect || defaults.hoverEffect
     }, icon: { ...prev.icon, size: prev.icon.size ?? defaults.logoSize, padding: prev.icon.padding ?? defaults.logoPadding } }) : ({ ...prev, style: {}, icon: { ...prev.icon, size: null, padding: null } }));
   }
   const channelPreviewUrl = channelDraft ? (channelDraft.icon.source === 'upload' ? assetUrl(channelDraft.icon.assetId) : channelDraft.icon.source === 'url' ? channelDraft.icon.url : '') : '';
   const effectiveChannelBg = channelDraft ? (channelDraft.style.backgroundColor || defaults.backgroundColor) : defaults.backgroundColor;
   const effectiveChannelText = channelDraft ? (channelDraft.style.textColor || defaults.textColor) : defaults.textColor;
+  const effectiveChannelIconColor = channelDraft ? (channelDraft.style.iconColor || channelDraft.style.textColor || defaults.iconColor) : defaults.iconColor;
   const channelContrast = contrastRatio(effectiveChannelBg, effectiveChannelText);
-  const analysisForChannel = channelDraft ? uploadAnalysis[`channel:${channelDraft.id}`] : null;
+  const analysisForChannel = channelDraft?.icon.source === 'upload' ? assetAnalysis(channelDraft.icon.assetId) : null;
+  const canMonochrome = Boolean(channelDraft?.icon.source === 'upload' && channelDraft.icon.assetId && analysisForChannel?.hasTransparency && channelDraft.icon.mode !== 'full_image');
+  const launcherAnalysis = assetAnalysis(launcher.iconAssetId);
+  const launcherOpenAnalysis = assetAnalysis(launcher.openAssetId);
 
   return (
     <div className="contact-builder">
@@ -200,12 +241,13 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
               <Field label="Kiểu hiển thị ảnh" htmlFor="launcher-image-mode"><select id="launcher-image-mode" className="select" value={launcher.imageMode} onChange={event => setLauncher({ imageMode: event.target.value as typeof launcher.imageMode })}>{IMAGE_MODE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select><div className="hint">{IMAGE_MODE_OPTIONS.find(o => o.value === launcher.imageMode)?.description}</div></Field>
               <div className="span-2 logo-upload-row">
                 <div className="logo-preview-box">{launcherIconPreview ? <img src={launcherIconPreview} alt="Logo nút chính" /> : <span>{launcher.icon}</span>}</div>
-                <div className="grow"><div className="label">Logo / ảnh nút chính</div><div className="hint" style={{ marginTop: 0 }}>PNG, JPG, WebP, SVG · tối đa 2 MB. Hệ thống tự cắt viền trong suốt, chuẩn hóa kích thước và gợi ý màu nền.</div><div className="row wrap" style={{ marginTop: 7 }}><Button variant="secondary" size="sm" icon={Upload} loading={uploading === 'launcher'} onClick={() => launcherFileRef.current?.click()}>{launcher.iconAssetId ? 'Thay ảnh' : 'Tải ảnh lên'}</Button>{launcher.iconAssetId && <Button variant="ghost" size="sm" icon={X} onClick={() => setLauncher({ iconAssetId: null, imageMode: 'icon_with_background' })}>Xóa ảnh</Button>}</div></div>
+                <div className="grow"><div className="label">Logo / ảnh nút chính</div><div className="hint" style={{ marginTop: 0 }}>PNG, JPG, WebP, SVG · tối đa 2 MB. Hệ thống chỉ cắt viền trong suốt thật, giữ nguyên màu/nền ảnh, chuẩn hóa kích thước và gợi ý màu nền; ảnh không có nền trong suốt sẽ được cảnh báo.</div><div className="row wrap" style={{ marginTop: 7 }}><Button variant="secondary" size="sm" icon={Upload} loading={uploading === 'launcher'} onClick={() => launcherFileRef.current?.click()}>{launcher.iconAssetId ? 'Thay ảnh' : 'Tải ảnh lên'}</Button>{launcher.iconAssetId && <Button variant="ghost" size="sm" icon={X} onClick={() => setLauncher({ iconAssetId: null, imageMode: 'icon_with_background' })}>Xóa ảnh</Button>}</div></div>
                 <input ref={launcherFileRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={event => onLauncherFile(event.target.files?.[0], 'main')} />
               </div>
-              <AnalysisBox analysis={uploadAnalysis.launcher} onApplyBackground={() => { setLauncher({ backgroundColor: uploadAnalysis.launcher.suggestedBackgroundColor, hoverBackgroundColor: darkenColor(uploadAnalysis.launcher.suggestedBackgroundColor, 0.14) }); }} />
+              <AnalysisBox analysis={launcherAnalysis} onApplyBackground={() => { if (!launcherAnalysis) return; setLauncher({ backgroundColor: launcherAnalysis.suggestedBackgroundColor, hoverBackgroundColor: darkenColor(launcherAnalysis.suggestedBackgroundColor, 0.14), iconColor: launcherAnalysis.suggestedTextColor }); }} />
               <Field label="Icon khi danh sách đang mở" htmlFor="launcher-open-icon" hint="Chỉ dùng khi bật “Đổi icon khi mở danh sách”."><select id="launcher-open-icon" className="select" value={launcher.openIcon} onChange={event => setLauncher({ openIcon: event.target.value })}>{CONTACT_ICON_NAMES.map(name => <option key={name} value={name}>{name}</option>)}</select></Field>
               <div className="logo-upload-row compact-logo-row"><div className="logo-preview-box small">{launcherOpenPreview ? <img src={launcherOpenPreview} alt="Icon khi mở" /> : <span>{launcher.openIcon}</span>}</div><div className="row wrap"><Button variant="secondary" size="sm" icon={Upload} loading={uploading === 'launcher-open'} onClick={() => launcherOpenFileRef.current?.click()}>Ảnh icon mở</Button>{launcher.openAssetId && <IconButton icon={X} label="Xóa ảnh icon mở" onClick={() => setLauncher({ openAssetId: null })} />}</div><input ref={launcherOpenFileRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={event => onLauncherFile(event.target.files?.[0], 'open')} /></div>
+              {launcherOpenAnalysis && !launcherOpenAnalysis.hasTransparency && <div className="notice warning span-2" role="status"><AlertTriangle size={15} aria-hidden /><span><strong>Ảnh icon mở danh sách không có nền trong suốt.</strong> Ảnh được giữ nguyên, có thể lộ nền vuông khi nút mở rộng; nên thay bằng PNG trong suốt.</span></div>}
               <Field label="Kích thước icon (px)" htmlFor="launcher-icon-size"><input id="launcher-icon-size" className="input" type="number" min={14} max={52} value={launcher.iconSize} onChange={event => setLauncher({ iconSize: Number(event.target.value) })} /></Field>
               <Field label="Căn chỉnh icon" htmlFor="launcher-icon-align"><select id="launcher-icon-align" className="select" value={launcher.iconAlign} onChange={event => setLauncher({ iconAlign: event.target.value as typeof launcher.iconAlign })}><option value="center">Giữa</option><option value="left">Trái</option><option value="right">Phải</option></select></Field>
               <ColorInput label="Màu icon (icon thư viện)" value={launcher.iconColor} onChange={value => setLauncher({ iconColor: value })} />
@@ -279,11 +321,13 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
             <Field label="Khoảng cách giữa các kênh (px)" htmlFor="default-gap"><input id="default-gap" className="input" type="number" min={2} max={40} value={defaults.gap} onChange={event => updateDefaults({ gap: Number(event.target.value) })} /></Field>
             <Field label="Đổ bóng nút kênh" htmlFor="default-shadow"><select id="default-shadow" className="select" value={defaults.shadow} onChange={event => updateDefaults({ shadow: event.target.value as typeof defaults.shadow })}>{SHADOW_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
             <Field label="Hiệu ứng hover mặc định" htmlFor="default-hover"><select id="default-hover" className="select" value={defaults.hoverEffect} onChange={event => updateDefaults({ hoverEffect: event.target.value as typeof defaults.hoverEffect })}>{HOVER_EFFECT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
-            <Field label="Kích thước logo mặc định (px)" htmlFor="default-logo-size"><input id="default-logo-size" className="input" type="number" min={12} max={64} value={defaults.logoSize} onChange={event => updateDefaults({ logoSize: Number(event.target.value) })} /></Field>
-            <Field label="Padding logo mặc định (px)" htmlFor="default-logo-padding"><input id="default-logo-padding" className="input" type="number" min={0} max={28} value={defaults.logoPadding} onChange={event => updateDefaults({ logoPadding: Number(event.target.value) })} /></Field>
+            <Field label="Kích thước logo mặc định (px)" htmlFor="default-logo-size" hint="Mặc định 30px với nút 56px (≈54% đường kính); ảnh PNG/SVG giữ tỷ lệ bằng object-fit: contain."><input id="default-logo-size" className="input" type="number" min={12} max={64} value={defaults.logoSize} onChange={event => updateDefaults({ logoSize: Number(event.target.value) })} /></Field>
+            <Field label="Padding logo mặc định (px)" htmlFor="default-logo-padding" hint="Khoảng hở tối thiểu giữa ảnh và mép nút; không tạo nền, viền hay padding phụ trên thẻ img."><input id="default-logo-padding" className="input" type="number" min={0} max={28} value={defaults.logoPadding} onChange={event => updateDefaults({ logoPadding: Number(event.target.value) })} /></Field>
+            <Field label="Khoảng đệm ngang của nhãn (px)" htmlFor="default-label-padding" hint="Khoảng đệm hai bên chữ khi pill mở rộng trên desktop; giữ chữ cân giữa phần còn lại của nút."><input id="default-label-padding" className="input" type="number" min={4} max={48} value={defaults.labelPaddingX} onChange={event => updateDefaults({ labelPaddingX: Number(event.target.value) })} /></Field>
             <Field label="Font size mặc định (px)" htmlFor="default-font-size"><input id="default-font-size" className="input" type="number" min={10} max={20} step={0.5} value={defaults.fontSize} onChange={event => updateDefaults({ fontSize: Number(event.target.value) })} /></Field>
             <Field label="Font weight mặc định" htmlFor="default-weight"><select id="default-weight" className="select" value={defaults.fontWeight} onChange={event => updateDefaults({ fontWeight: Number(event.target.value) })}><option value={400}>400 · Regular</option><option value={500}>500 · Medium</option><option value={600}>600 · Semibold</option><option value={700}>700 · Bold</option></select></Field>
             <ColorInput label="Màu chữ mặc định" value={defaults.textColor} onChange={value => updateDefaults({ textColor: value })} />
+            <ColorInput label="Màu icon đơn sắc mặc định" value={defaults.iconColor} onChange={value => updateDefaults({ iconColor: value })} />
             <ColorInput label="Màu nền kênh mặc định" value={defaults.backgroundColor} onChange={value => updateDefaults({ backgroundColor: value })} />
             <ColorInput label="Màu nền hover mặc định" value={defaults.hoverBackgroundColor} onChange={value => updateDefaults({ hoverBackgroundColor: value })} />
           </div>
@@ -291,14 +335,13 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
         </div>}
 
         {group === 'motion' && <div className="stack">
-          <div className="row between top"><div><h3 className="section-title">Hiệu ứng &amp; trải nghiệm mobile</h3><p className="section-desc">Điều khiển thời lượng, easing của hiệu ứng mở rộng và cách hiển thị tên kênh trên thiết bị cảm ứng.</p></div><Button variant="ghost" size="sm" icon={RefreshCw} onClick={resetAnimation}>Đặt lại</Button></div>
+          <div className="row between top"><div><h3 className="section-title">Hiệu ứng &amp; trải nghiệm mobile</h3><p className="section-desc">Điều khiển thời lượng và easing của chuyển động. Mobile dùng chung bố cục icon tròn và cấu hình kích thước/màu/khoảng cách với desktop.</p></div><Button variant="ghost" size="sm" icon={RefreshCw} onClick={resetAnimation}>Đặt lại</Button></div>
           <div className="form-grid">
             <div className="span-2"><Switch checked={value.animation.enabled} onChange={checked => set({ animation: { ...value.animation, enabled: checked } })} label="Bật hiệu ứng chuyển động (hover, mở rộng, mở/đóng)" /></div>
             <Field label="Animation duration (ms)" htmlFor="animation-duration" hint="0–1200 ms. Mặc định 300 ms; reduced-motion của hệ điều hành luôn được tôn trọng."><input id="animation-duration" className="input" type="number" min={0} max={1200} step={25} value={value.animation.durationMs} onChange={event => set({ animation: { ...value.animation, durationMs: Number(event.target.value) } })} /></Field>
             <Field label="Easing" htmlFor="animation-easing"><select id="animation-easing" className="select" value={value.animation.easing} onChange={event => set({ animation: { ...value.animation, easing: event.target.value } })}>{EASING_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
-            <Field label="Tên kênh trên mobile" htmlFor="mobile-label-mode" className="span-2" hint="Mặc định hiển thị icon + tên kênh để khách dễ nhận biết vì mobile không có hover."><select id="mobile-label-mode" className="select" value={value.mobile.labelMode} onChange={event => set({ mobile: { labelMode: event.target.value as typeof value.mobile.labelMode } })}>{MOBILE_LABEL_MODES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
           </div>
-          <div className="notice info"><Smartphone size={15} aria-hidden /><span>“Chạm lần đầu hiện tên” chỉ có tác dụng trên mobile: lần chạm đầu mở rộng nút thành viên thuốc, lần chạm thứ hai mới thực hiện hành động. Trên desktop, hover chuột vẫn mở rộng theo cấu hình hiệu ứng của từng kênh.</span></div>
+          <div className="notice info" data-qa="mobile-icon-only-note"><Smartphone size={15} aria-hidden /><span><strong>Mobile luôn hiển thị nút con dạng icon tròn, không tự mở nhãn và không giả lập hover.</strong> Chạm một lần vào icon để thực hiện hành động (mở AI Chatbot, gọi điện, email hoặc URL). Tên kênh chỉ mở rộng khi hover trên desktop; kích thước, màu nền, màu icon, ảnh upload và khoảng cách đều lấy từ cấu hình chung hoặc override của kênh.</span></div>
         </div>}
 
         {group === 'position' && <div className="stack">
@@ -353,15 +396,16 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
           </div>
 
           <hr className="divider tight" />
-          <div><h3 className="section-title">Logo &amp; hiển thị</h3><p className="section-desc">Chọn icon thư viện, upload logo riêng hoặc dùng URL ảnh. Upload sẽ tự cắt khoảng trống thừa, chuẩn hóa kích thước và gợi ý màu nền/chữ.</p></div>
+          <div><h3 className="section-title">Logo &amp; hiển thị</h3><p className="section-desc">Chọn icon thư viện, upload logo riêng hoặc dùng URL ảnh. Upload chỉ cắt khoảng trong suốt thật, giữ nguyên màu/nền và tỷ lệ ảnh; hệ thống gợi ý nền/chữ nhưng không tự thay màu nền kênh. Ảnh đục sẽ có cảnh báo.</p></div>
           <div className="logo-upload-row">
             <div className="logo-preview-box" style={{ backgroundColor: effectiveChannelBg, color: effectiveChannelText }}>{channelPreviewUrl ? <img src={channelPreviewUrl} alt="Logo kênh" /> : <span>{channelDraft.icon.icon?.slice(0, 1).toUpperCase() || 'K'}</span>}</div>
             <div className="grow"><div className="label">Nguồn logo</div><div className="segmented" role="group" aria-label="Nguồn logo">{['builtin', 'upload', 'url'].map(source => <button key={source} type="button" className={channelDraft.icon.source === source ? 'active' : ''} onClick={() => updateChannelIcon({ source: source as ContactIconConfig['source'], ...(source === 'builtin' ? { assetId: null, url: '' } : source === 'upload' ? { url: '' } : { assetId: null }) })}>{source === 'builtin' ? 'Thư viện' : source === 'upload' ? 'Upload' : 'URL ảnh'}</button>)}</div>{channelDraft.icon.source === 'builtin' && <select className="select" style={{ marginTop: 8 }} value={channelDraft.icon.icon} onChange={event => updateChannelIcon({ icon: event.target.value })} aria-label="Chọn icon thư viện">{CONTACT_ICON_NAMES.map(name => <option key={name} value={name}>{name}</option>)}</select>}{channelDraft.icon.source === 'upload' && <div className="row wrap" style={{ marginTop: 8 }}><Button variant="secondary" size="sm" icon={Upload} loading={uploading === `channel:${channelDraft.id}`} onClick={() => channelFileRef.current?.click()}>{channelDraft.icon.assetId ? 'Thay logo khác' : 'Chọn ảnh logo'}</Button>{channelDraft.icon.assetId && <Button variant="ghost" size="sm" icon={X} onClick={() => updateChannelIcon({ assetId: null })}>Xóa logo</Button>}<input ref={channelFileRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden onChange={event => onChannelFile(event.target.files?.[0])} /></div>}{channelDraft.icon.source === 'url' && <input className="input" style={{ marginTop: 8 }} value={channelDraft.icon.url} onChange={event => updateChannelIcon({ url: event.target.value })} placeholder="https://example.com/logo.png" aria-label="URL logo" spellCheck={false} />}</div>
           </div>
-          <AnalysisBox analysis={analysisForChannel} />
+          <AnalysisBox analysis={analysisForChannel} onApplyBackground={() => { if (!analysisForChannel) return; const bg = analysisForChannel.suggestedBackgroundColor; updateChannelStyle({ backgroundColor: bg, hoverBackgroundColor: darkenColor(bg, 0.14), textColor: analysisForChannel.suggestedTextColor, iconColor: analysisForChannel.suggestedTextColor }); }} />
           <div className="form-grid">
             <Field label="Chế độ hiển thị logo" htmlFor="channel-icon-mode" className="span-2" hint={CHANNEL_ICON_MODES.find(o => o.value === channelDraft.icon.mode)?.description}><select id="channel-icon-mode" className="select" value={channelDraft.icon.mode} onChange={event => updateChannelIcon({ mode: event.target.value as ContactIconConfig['mode'] })}>{CHANNEL_ICON_MODES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
             <Field label="Cách hiển thị logo (fit)" htmlFor="channel-icon-fit"><select id="channel-icon-fit" className="select" value={channelDraft.icon.fit} onChange={event => updateChannelIcon({ fit: event.target.value as ContactIconConfig['fit'] })}><option value="contain">Giữ tỷ lệ trong khung</option><option value="cover">Phủ đầy khung</option></select></Field>
+            <Field label="Màu hiển thị của icon upload" htmlFor="channel-icon-color-mode" className="span-2" hint={canMonochrome ? 'Giữ màu gốc mặc định. Chọn đơn sắc để dùng alpha của PNG trong suốt làm CSS mask, tô bằng màu icon cấu hình bên dưới.' : channelDraft.icon.source === 'upload' && channelDraft.icon.assetId && analysisForChannel && !analysisForChannel.hasTransparency ? 'Ảnh không có nền trong suốt nên chỉ giữ màu gốc; CSS mask sẽ tạo một khối đặc, không tạo icon đơn sắc an toàn. Hãy thay bằng PNG nền trong suốt nếu muốn.' : channelDraft.icon.mode === 'full_image' ? 'Chế độ Full Image dùng toàn bộ ảnh làm nút gốc nên không áp dụng màu mask cho icon.' : 'Chỉ dùng được với ảnh upload có nền trong suốt thực tế và chế độ hiển thị không phải Full Image.'}><select id="channel-icon-color-mode" data-qa="icon-color-mode" className="select" value={channelDraft.icon.colorMode || 'original'} disabled={!canMonochrome} onChange={event => updateChannelIcon({ colorMode: event.target.value as ContactIconConfig['colorMode'] })}>{CHANNEL_ICON_COLOR_MODES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
           </div>
 
           <hr className="divider tight" />
@@ -370,10 +414,12 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
             <ColorInput label="Màu nền kênh" value={channelDraft.style.backgroundColor || defaults.backgroundColor} onChange={value => updateChannelStyle({ backgroundColor: value })} disabled={!channelOverrides} />
             <ColorInput label="Màu nền khi hover" value={channelDraft.style.hoverBackgroundColor || defaults.hoverBackgroundColor} onChange={value => updateChannelStyle({ hoverBackgroundColor: value })} disabled={!channelOverrides} />
             <ColorInput label="Màu chữ" value={channelDraft.style.textColor || defaults.textColor} onChange={value => updateChannelStyle({ textColor: value })} disabled={!channelOverrides} />
+            <ColorInput label="Màu icon" value={effectiveChannelIconColor} onChange={value => updateChannelStyle({ iconColor: value })} disabled={!channelOverrides || (channelDraft.icon.source === 'upload' && channelDraft.icon.colorMode !== 'monochrome')} hint={channelDraft.icon.source === 'upload' && channelDraft.icon.colorMode === 'monochrome' ? 'Màu áp cho CSS mask của icon đơn sắc.' : 'Màu icon thư viện; icon upload giữ màu gốc trừ khi chọn đơn sắc.'} />
             <Field label="Font size (px)" htmlFor="channel-font-size"><input id="channel-font-size" className="input" type="number" min={10} max={20} step={0.5} disabled={!channelOverrides} value={channelDraft.style.fontSize ?? defaults.fontSize} onChange={event => updateChannelStyle({ fontSize: Number(event.target.value) })} /></Field>
             <Field label="Font weight" htmlFor="channel-font-weight"><select id="channel-font-weight" className="select" disabled={!channelOverrides} value={channelDraft.style.fontWeight ?? defaults.fontWeight} onChange={event => updateChannelStyle({ fontWeight: Number(event.target.value) })}><option value={400}>400 · Regular</option><option value={500}>500 · Medium</option><option value={600}>600 · Semibold</option><option value={700}>700 · Bold</option></select></Field>
             <Field label="Button size (px)" htmlFor="channel-button-size"><input id="channel-button-size" className="input" type="number" min={32} max={96} disabled={!channelOverrides} value={channelDraft.style.buttonSize ?? defaults.buttonSize} onChange={event => updateChannelStyle({ buttonSize: Number(event.target.value) })} /></Field>
             <Field label="Border radius (px)" htmlFor="channel-radius"><input id="channel-radius" className="input" type="number" min={0} max={9999} disabled={!channelOverrides} value={channelDraft.style.borderRadius ?? defaults.borderRadius} onChange={event => updateChannelStyle({ borderRadius: Number(event.target.value) })} /></Field>
+            <Field label="Label padding ngang (px)" htmlFor="channel-label-padding" hint="Khoảng đệm hai bên chữ khi pill mở rộng trên desktop."><input id="channel-label-padding" className="input" type="number" min={4} max={48} disabled={!channelOverrides} value={channelDraft.style.labelPaddingX ?? defaults.labelPaddingX} onChange={event => updateChannelStyle({ labelPaddingX: Number(event.target.value) })} /></Field>
             <Field label="Đổ bóng" htmlFor="channel-shadow"><select id="channel-shadow" className="select" disabled={!channelOverrides} value={channelDraft.style.shadow ?? defaults.shadow} onChange={event => updateChannelStyle({ shadow: event.target.value as ContactStyleOverrides['shadow'] })}>{SHADOW_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
             <Field label="Hiệu ứng hover" htmlFor="channel-hover"><select id="channel-hover" className="select" disabled={!channelOverrides} value={channelDraft.style.hoverEffect ?? defaults.hoverEffect} onChange={event => updateChannelStyle({ hoverEffect: event.target.value as ContactStyleOverrides['hoverEffect'] })}>{HOVER_EFFECT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Field>
             <Field label="Logo size (px)" htmlFor="channel-logo-size"><input id="channel-logo-size" className="input" type="number" min={12} max={64} disabled={!channelOverrides} value={channelDraft.icon.size ?? defaults.logoSize} onChange={event => updateChannelIcon({ size: Number(event.target.value) })} /></Field>
@@ -381,7 +427,7 @@ export function ContactWidgetBuilder({ value, onChange, bot, appearanceTitle, up
           </div>
           {channelOverrides && <div className={cx('notice', channelContrast < 4.5 ? 'warning' : 'success')}>{channelContrast < 4.5 ? <Settings2 size={15} aria-hidden /> : <CheckCircle2 size={15} aria-hidden />}<span>Độ tương phản chữ/nền hiện tại: <strong>{channelContrast.toFixed(2)}:1</strong>. {channelContrast < 4.5 ? 'Khuyến nghị ≥ 4.5:1 để khách đọc rõ tên kênh khi hover.' : 'Đạt ngưỡng dễ đọc (≥ 4.5:1).'}</span></div>}
           {!channelOverrides && <div className="hint">Kênh này đang kế thừa: kích thước {defaults.buttonSize}px · logo {defaults.logoSize}px · padding {defaults.logoPadding}px · chữ {defaults.fontSize}px. Thay đổi ở tab “Kiểu dáng kênh” sẽ tự động áp dụng.</div>}
-          <div className="hint">Logo được xử lý ở backend: kiểm tra MIME/chữ ký, rasterize SVG an toàn, cắt khoảng trong suốt, chuẩn hóa tối đa 256px, giữ tỷ lệ và nền trong suốt; màu gợi ý chỉ được điền tự động khi vừa upload và admin vẫn chỉnh được.</div>
+          <div className="hint">Logo được xử lý ở backend: kiểm tra MIME/chữ ký, rasterize SVG an toàn, chỉ cắt khoảng trong suốt thật, chuẩn hóa tối đa 256px và giữ tỷ lệ/độ trong suốt. Hệ thống không tự xóa màu trắng, không thêm nền/viền/padding cho thẻ img. Bộ màu gợi ý chỉ áp dụng khi bạn chủ động bấm “Dùng bộ màu gợi ý”. Mobile luôn chỉ hiện icon và chạm một lần để hành động; nhãn chỉ hiện khi hover trên desktop.</div>
         </div>}
       </Drawer>
     </div>
