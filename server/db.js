@@ -1,0 +1,349 @@
+import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { config, defaultPricing } from './config.js';
+import { hashPassword, newId } from './crypto.js';
+
+fs.mkdirSync(config.dataDir, { recursive: true });
+export const db = new DatabaseSync(config.dbFile);
+db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('owner','admin','agent')) DEFAULT 'agent',
+  disabled INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  ip TEXT,
+  user_agent TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS ai_providers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('deepseek','openai','gemini','anthropic','custom')),
+  base_url TEXT NOT NULL,
+  api_key_enc TEXT,
+  key_last4 TEXT,
+  default_model TEXT NOT NULL DEFAULT '',
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS bots (
+  id TEXT PRIMARY KEY,
+  widget_id TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  website_url TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('draft','active','disabled','archived')) DEFAULT 'draft',
+  active_kb_generation TEXT,
+  published_version INTEGER NOT NULL DEFAULT 0,
+  published_at TEXT,
+  monthly_budget_usd REAL NOT NULL DEFAULT 0,
+  monthly_request_limit INTEGER NOT NULL DEFAULT 0,
+  retention_days INTEGER NOT NULL DEFAULT 90,
+  archived_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bots_status ON bots(status);
+CREATE TABLE IF NOT EXISTS bot_configs (
+  bot_id TEXT PRIMARY KEY REFERENCES bots(id) ON DELETE CASCADE,
+  draft_json TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_config_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  config_json TEXT NOT NULL,
+  note TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (bot_id, version)
+);
+CREATE TABLE IF NOT EXISTS bot_ai_keys (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  encrypted_key TEXT NOT NULL,
+  last4 TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bot_domains (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  origin TEXT NOT NULL,
+  added_by TEXT,
+  created_at TEXT NOT NULL,
+  last_connected_at TEXT,
+  last_checked_at TEXT,
+  UNIQUE (bot_id, origin)
+);
+CREATE TABLE IF NOT EXISTS bot_members (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  access_level TEXT NOT NULL CHECK (access_level IN ('editor','viewer')) DEFAULT 'editor',
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, bot_id)
+);
+CREATE TABLE IF NOT EXISTS bot_assets (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS knowledge_sources (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('crawl','urls','sitemap','file','text','faq')),
+  name TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  is_official INTEGER NOT NULL DEFAULT 0,
+  config_json TEXT NOT NULL DEFAULT '{}',
+  content_json TEXT,
+  status TEXT NOT NULL CHECK (status IN ('pending','processing','ready','failed','disabled')) DEFAULT 'pending',
+  last_error TEXT,
+  last_warning TEXT,
+  last_indexed_at TEXT,
+  chunk_count INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sources_bot ON knowledge_sources(bot_id);
+
+CREATE TABLE IF NOT EXISTS knowledge_generations (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  chunk_count INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS knowledge_chunks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  generation_id TEXT NOT NULL REFERENCES knowledge_generations(id) ON DELETE CASCADE,
+  source_id TEXT REFERENCES knowledge_sources(id) ON DELETE SET NULL,
+  chunk_index INTEGER NOT NULL DEFAULT 0,
+  title TEXT NOT NULL,
+  url TEXT,
+  content TEXT NOT NULL,
+  official INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chunks_generation ON knowledge_chunks(bot_id, generation_id);
+CREATE INDEX IF NOT EXISTS idx_chunks_source ON knowledge_chunks(source_id);
+
+CREATE TABLE IF NOT EXISTS indexing_jobs (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('queued','running','completed','failed')) DEFAULT 'queued',
+  source_ids_json TEXT NOT NULL DEFAULT '[]',
+  progress INTEGER NOT NULL DEFAULT 0,
+  total INTEGER NOT NULL DEFAULT 0,
+  processed INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_bot ON indexing_jobs(bot_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  visitor_id TEXT,
+  visitor_token_hash TEXT,
+  website_url TEXT,
+  page_url TEXT,
+  status TEXT NOT NULL CHECK (status IN ('open','needs_support','closed')) DEFAULT 'open',
+  is_playground INTEGER NOT NULL DEFAULT 0,
+  started_at TEXT NOT NULL,
+  last_message_at TEXT NOT NULL,
+  message_count INTEGER NOT NULL DEFAULT 0,
+  rating INTEGER,
+  metadata_json TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_conversations_bot_time ON conversations(bot_id, last_message_at DESC);
+CREATE INDEX IF NOT EXISTS idx_conversations_time ON conversations(last_message_at DESC);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('user','assistant')),
+  content TEXT NOT NULL DEFAULT '',
+  parent_message_id TEXT,
+  sources_json TEXT,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  latency_ms INTEGER,
+  provider TEXT,
+  model TEXT,
+  cost_usd REAL,
+  retrieval_miss INTEGER NOT NULL DEFAULT 0,
+  error_code TEXT,
+  error_message TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_messages_bot_time ON messages(bot_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  rating INTEGER NOT NULL CHECK (rating IN (-1, 1)),
+  created_at TEXT NOT NULL,
+  UNIQUE (message_id)
+);
+
+CREATE TABLE IF NOT EXISTS usage_logs (
+  id TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  conversation_id TEXT,
+  message_id TEXT,
+  provider TEXT,
+  model TEXT,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  latency_ms INTEGER,
+  cost_usd REAL,
+  status TEXT NOT NULL CHECK (status IN ('success','error')) DEFAULT 'success',
+  error_code TEXT,
+  error_message TEXT,
+  is_playground INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_usage_bot_time ON usage_logs(bot_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS analytics_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  conversation_id TEXT,
+  visitor_id TEXT,
+  event_type TEXT NOT NULL,
+  metadata_json TEXT,
+  page_url TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_bot_time ON analytics_events(bot_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT,
+  bot_id TEXT,
+  action TEXT NOT NULL,
+  entity_type TEXT,
+  entity_id TEXT,
+  details_json TEXT,
+  ip TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_bot_time ON audit_logs(bot_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS model_pricing (
+  model_pattern TEXT PRIMARY KEY,
+  input_per_million REAL NOT NULL,
+  output_per_million REAL NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  count INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (key, window_start)
+);
+`);
+
+export const nowIso = () => new Date().toISOString();
+
+export function getSetting(key, fallback = null) {
+  const row = db.prepare('SELECT value_json FROM settings WHERE key = ?').get(key);
+  if (!row) return fallback;
+  try { return JSON.parse(row.value_json); } catch { return fallback; }
+}
+
+export function setSetting(key, value) {
+  db.prepare(`INSERT INTO settings(key, value_json, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`)
+    .run(key, JSON.stringify(value), nowIso());
+}
+
+export function transaction(fn) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
+}
+
+export function parseJson(value, fallback = null) {
+  if (value === null || value === undefined) return fallback;
+  try { return JSON.parse(value); } catch { return fallback; }
+}
+
+export function audit({ userId = null, botId = null, action, entityType = null, entityId = null, details = null, ip = null }) {
+  db.prepare(`INSERT INTO audit_logs(user_id, bot_id, action, entity_type, entity_id, details_json, ip, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(userId, botId, action, entityType, entityId, details ? JSON.stringify(details) : null, ip, nowIso());
+}
+
+export function initializeDatabase({ quiet = false } = {}) {
+  if (!getSetting('workspace')) {
+    setSetting('workspace', {
+      name: 'Không gian làm việc',
+      defaultLocale: 'vi',
+      retentionDays: config.defaultRetentionDays
+    });
+  }
+  const pricingCount = db.prepare('SELECT COUNT(*) AS n FROM model_pricing').get().n;
+  if (!pricingCount) {
+    const insert = db.prepare('INSERT OR IGNORE INTO model_pricing(model_pattern, input_per_million, output_per_million, updated_at) VALUES (?, ?, ?, ?)');
+    for (const [model, input, output] of defaultPricing) insert.run(model, input, output, nowIso());
+  }
+  const userCount = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+  if (!userCount && config.adminEmail && config.adminPassword) {
+    if (config.adminPassword.length < 8) throw new Error('ADMIN_PASSWORD phải dài ít nhất 8 ký tự.');
+    const t = nowIso();
+    db.prepare(`INSERT INTO users(id, email, name, password_hash, role, created_at, updated_at) VALUES (?, ?, ?, ?, 'owner', ?, ?)`)
+      .run(newId(), config.adminEmail, config.adminName, hashPassword(config.adminPassword), t, t);
+    if (!quiet) console.info('Đã tạo tài khoản quản trị đầu tiên từ biến môi trường.');
+  } else if (!userCount && !quiet) {
+    console.warn('Chưa có tài khoản quản trị. Đặt ADMIN_EMAIL và ADMIN_PASSWORD rồi khởi động lại.');
+  }
+  db.prepare('INSERT INTO schema_meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('schema_version', '1');
+}
+
+initializeDatabase();

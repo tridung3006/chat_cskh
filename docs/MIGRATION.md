@@ -1,0 +1,70 @@
+# Migration từ phiên bản đơn chatbot
+
+Mục tiêu: chuyển **không mất dữ liệu** từ bản cũ (`ADMIN_TOKEN`, `data/settings.enc`, `data/index.json`, icon) sang chatbot đầu tiên. Migration **không xóa/sửa file cũ**, chỉ đọc và ghi vào DB mới. Luôn backup cả thư mục `data` cũ trước.
+
+## Dữ liệu được chuyển
+
+| Bản cũ | Bản mới |
+|---|---|
+| `botTitle`, `botColor`, `welcomeMessage` | Bot name/appearance.title, primaryColor, conversation.welcomeMessage |
+| `botInstructions` | `instructions.rules` (nối sau hướng dẫn mặc định, giữ nguyên văn bản cũ) |
+| `model`, `deepseekKey` | Provider “DeepSeek (di chuyển)”, model, API key mã hóa bằng khóa mới |
+| `websiteUrl`, `origins` | Bot website + `bot_domains` |
+| `commands` | `conversation.quickReplies` (URL HTTPS) |
+| `zaloUrl`, `messengerUrl`, `contactVisibility` | Kênh liên hệ Zalo/Messenger + bật/tắt |
+| `customText` | Nguồn “Nội dung nhập tay (di chuyển)” |
+| `extraUrls` | Nguồn “URL cụ thể (N)” |
+| `knowledgeFiles` | Nguồn tệp (nội dung văn bản đã trích xuất, `content_json`) |
+| `crawlEnabled` + `websiteUrl` | Nguồn Website Crawl (chưa tự crawl lại ngay) |
+| `index.json` chunks | Generation `legacy_import` + `knowledge_chunks` (chỉ mục tìm kiếm dùng được ngay) |
+| `iconVersion` + `data/bot-icon.bin` | Asset avatar của bot |
+| `contactIcons.*` + `data/contact-icon-*.bin` | Asset iconUrl tùy chỉnh cho kênh Zalo/Messenger |
+| (tùy chọn) Firestore `ragBots/<FIREBASE_BOT_ID>/chunks`, `knowledgeFiles` | Dùng khi local không có index/file; bật `FIREBASE_ENABLED=true` và cung cấp credentials |
+
+## Điều kiện & chuẩn bị
+
+1. Dừng phiên bản cũ hoặc chắc chắn không còn ghi mới trong lúc migrate.
+2. Sao lưu `data/` cũ (gồm `settings.enc`, `index.json`, `bot-icon.bin`, `contact-icon-*.bin`). Nếu RAG chỉ có trên Firebase, chuẩn bị `FIREBASE_ENABLED=true`, `FIREBASE_PROJECT_ID`, `FIREBASE_BOT_ID`, service account.
+3. Tạo `.env` mới từ `.env.example`:
+   - `ENCRYPTION_KEY` mới (≥32 ký tự, nên 64 hex).
+   - `ADMIN_EMAIL`, `ADMIN_PASSWORD`.
+   - `DATA_DIR` trỏ thư mục chứa dữ liệu cũ (ví dụ `./data` hoặc volume).
+   - Nếu bản cũ mã hóa `settings.enc` bằng `ADMIN_TOKEN` (không có `SETTINGS_ENCRYPTION_KEY` riêng), đặt `LEGACY_ADMIN_TOKEN` bằng đúng `ADMIN_TOKEN` cũ. Nếu bản cũ dùng `SETTINGS_ENCRYPTION_KEY` và bạn đặt `ENCRYPTION_KEY` mới giống hệt khóa cũ, migration tự giải mã bằng khóa đó; nếu khác, cần `LEGACY_ADMIN_TOKEN` cũ hoặc tạm đặt `ENCRYPTION_KEY` cũ rồi rotate sau (nhập lại key provider).
+   - `AUTO_MIGRATE_LEGACY=true` (mặc định) hoặc chạy thủ công.
+4. Database mới phải **chưa có chatbot nào**. Nếu đã có bot, auto migration bỏ qua; `npm run migrate:legacy` cũng không ghi đè.
+5. Cài dependency/build như README. Với Docker, copy dữ liệu cũ vào volume trước khi start (hoặc mount `./legacy-data:/app/data` lần đầu) và đặt biến môi trường tương ứng.
+
+## Chạy
+
+### Tự động
+
+Khởi động app (`npm start` hoặc `docker compose up -d`). `server/index.js` gọi `runLegacyMigrationIfNeeded()` sau khi DB khởi tạo. Log có `legacy_migration` với botId/số nguồn; nếu lỗi xem `legacy_migration_failed`.
+
+### Thủ công / kiểm tra trước khi chạy server
+
+```bash
+npm run migrate:legacy
+```
+
+Lệnh in JSON kết quả. Không tìm thấy `settings.enc` → mã 1 kèm hướng dẫn. Nếu DB đã có bot, kết quả `already_has_bots` và không thay đổi gì.
+
+## Sau migration — kiểm tra
+
+1. Đăng nhập admin mới → **Chatbots** phải có 1 chatbot tên cũ (thường `BOO Assistant`), trạng thái `Đang hoạt động` nếu có DeepSeek key; nếu thiếu key sẽ là bản nháp.
+2. Tab **Cấu hình AI**: provider “DeepSeek (di chuyển)”, model cũ, key đã lưu (hiển thị 4 ký tự cuối); **Bot Instructions** có `HƯỚNG DẪN RIÊNG TỪ PHIÊN BẢN CŨ`.
+3. **Knowledge Base**: có các nguồn tương ứng + generation `legacy_import`; tìm kiếm thử một cụm từ trong tài liệu cũ/URL cũ phải ra kết quả.
+4. **Giao diện**: màu, lời chào, Zalo/Messenger, avatar/icon cũ (nếu có) được giữ.
+5. **Cài đặt mã nhúng**: domain cũ nằm trong Allowed Domains; mã nhúng mới dùng `data-bot-id` mới. **Phải thay mã nhúng cũ trên website** vì phiên bản mới dùng Widget ID thay vì gọi `/api/widget-config` toàn cục. Sau đó cập nhật đúng domain trong Allowed Domains nếu website dùng domain khác.
+6. Kiểm thử chat trên website thật; kiểm tra hội thoại vào đúng chatbot. Nếu muốn crawl lại website cũ với nội dung mới: bật nguồn Crawl và Re-index toàn bộ (job mới thay generation `legacy_import`).
+7. Nếu trước đây RAG cũ chỉ nằm trên Firebase: kiểm tra log `legacy_firebase_skipped`; cấu hình lại credentials rồi chạy migration trên DB mới (không chạy lại trên DB đã có bot). Luôn giữ file cũ đến khi xác nhận.
+
+## Rollback
+
+Migration không sửa file cũ và không đụng môi trường production cũ. Nếu cần quay lại: dừng app mới, trỏ lại phiên bản cũ + `data/` backup. Không chạy migration lần hai khi DB đã có bot; muốn làm lại từ đầu hãy dùng database mới (volume mới) và file cũ.
+
+## Giới hạn đã biết
+
+- Không chuyển lịch sử hội thoại cũ vì bản cũ không lưu hội thoại (chỉ RAM tab).
+- Prompt cũ được giữ trong `rules` cùng hướng dẫn mặc định mới; nếu muốn System Prompt y hệt bản cũ, có thể chỉnh lại trong tab AI Configuration.
+- Icon `contactIcons.launcher` (nút liên hệ điện thoại cũ) không còn là launcher vì mô hình widget mới dùng nút nổi mở chat trực tiếp; avatar AI và icon kênh Zalo/Messenger được giữ.
+- Firebase chỉ đọc khi local không có chunk/file; không đồng bộ hai chiều. Sau migration, nguồn dữ liệu chính thức là SQLite.

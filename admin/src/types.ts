@@ -1,0 +1,120 @@
+export type Role = 'owner' | 'admin' | 'agent';
+export interface User { id: string; email: string; name: string; role: Role; }
+
+export interface AiConfig {
+  providerId: string | null;
+  model: string;
+  temperature: number;
+  maxOutputTokens: number;
+  contextLimit: number;
+  timeoutMs: number;
+  keyId: string | null;
+}
+export interface BotInstructions {
+  role: string; scope: string; rules: string; tone: string; language: 'auto' | 'vi' | 'en';
+  forbiddenTopics: string; missingInfoRule: string; handoffRule: string;
+}
+export interface QuickReply { id: string; label: string; reply: string; url: string; }
+export interface ContactChannel {
+  id: string; type: 'zalo' | 'messenger' | 'whatsapp' | 'hotline' | 'email' | 'custom';
+  label: string; href: string; enabled: boolean; icon: string; iconUrl?: string;
+}
+export interface BusinessHours { enabled: boolean; timezone: string; days: number[]; start: string; end: string; }
+export interface BotConversationConfig {
+  welcomeMessage: string; suggestedQuestions: string[]; quickReplies: QuickReply[];
+  fallbackMessage: string; offlineMessage: string; businessHours: BusinessHours;
+}
+export interface BotAppearance {
+  title: string; subtitle: string; theme: 'light' | 'dark';
+  primaryColor: string; backgroundColor: string; textColor: string;
+  font: 'inter' | 'system' | 'serif'; borderRadius: number; width: number; height: number;
+  position: 'left' | 'right'; offsetX: number; offsetY: number; placeholder: string;
+  showBranding: boolean; assets: { logo: string | null; avatar: string | null; launcher: string | null };
+  contactChannels: ContactChannel[];
+  displayRules: { devices: string[]; urlMode: 'all' | 'include' | 'exclude'; urls: string[]; autoOpenSeconds: number; onlyBusinessHours: boolean; };
+}
+export interface BotConfig { ai: AiConfig; instructions: BotInstructions; conversation: BotConversationConfig; appearance: BotAppearance; }
+
+export interface DomainInfo { origin: string; lastConnectedAt?: string | null; lastCheckedAt?: string | null; createdAt?: string; status?: string; installed?: boolean; }
+export interface KnowledgeSummary {
+  status: 'not_started' | 'indexing' | 'ready' | 'partial' | 'failed' | 'pending';
+  sourceCount: number; enabledCount: number; failedCount: number; chunkCount: number;
+  activeGeneration: string | null; activeJob?: IndexingJob | null;
+}
+export interface BotSummary {
+  id: string; widgetId: string; name: string; websiteUrl: string; status: 'draft' | 'active' | 'disabled' | 'archived';
+  model: string; providerId: string | null; providerName: string; conversationCount: number;
+  knowledge: KnowledgeSummary; publishedVersion: number; publishedAt: string | null;
+  updatedAt: string; createdAt: string; archivedAt: string | null;
+  appearance: { title: string; primaryColor: string; avatarUrl: string; };
+}
+export interface BotDetail extends BotSummary {
+  monthlyBudgetUsd: number; monthlyRequestLimit: number; retentionDays: number;
+  draftConfig: BotConfig; draftUpdatedAt: string; assetUrls: { logo: string; avatar: string; launcher: string };
+  draftKeyLast4: string | null; domains: DomainInfo[];
+  accessLevel: 'editor' | 'viewer'; canManage: boolean; canEdit: boolean;
+  embedCode?: string; model: string; providerName: string; providerId: string | null;
+}
+export interface Provider {
+  id: string; name: string; type: ProviderType; baseUrl: string; defaultModel: string;
+  hasKey: boolean; keyLast4: string | null; createdAt: string; updatedAt: string;
+}
+export type ProviderType = 'deepseek' | 'openai' | 'gemini' | 'anthropic' | 'custom';
+export interface ProviderDefaults { label: string; baseUrl: string; model: string; }
+
+export interface KnowledgeSource {
+  id: string; botId: string; type: 'crawl' | 'urls' | 'sitemap' | 'file' | 'text' | 'faq';
+  name: string; enabled: boolean; isOfficial: boolean; config: Record<string, any>;
+  hasContent: boolean; status: 'pending' | 'processing' | 'ready' | 'failed' | 'disabled';
+  lastError: string; lastWarning: string; lastIndexedAt: string | null; chunkCount: number;
+  createdAt: string; updatedAt: string;
+}
+export interface IndexingJob {
+  id: string; botId: string; type: string; status: 'queued' | 'running' | 'completed' | 'failed';
+  sourceIds: string[]; progress: number; total: number; processed: number; error: string;
+  createdBy: string | null; createdAt: string; startedAt: string | null; finishedAt: string | null;
+}
+
+export interface SourceMessage {
+  id: string; sourceId?: string | null; sourceName?: string; title: string; url?: string;
+  official?: boolean; snippet?: string; content?: string; score?: number;
+}
+export interface ConversationMessage {
+  id: string; role: 'user' | 'assistant'; content: string; createdAt: string; parentMessageId?: string | null;
+  sources: SourceMessage[]; inputTokens?: number | null; outputTokens?: number | null; latencyMs?: number | null;
+  provider?: string | null; model?: string | null; costUsd?: number | null; unanswered?: boolean;
+  errorCode?: string | null; errorMessage?: string; feedback?: { rating: number; createdAt: string } | null;
+  feedbackRating?: number | null;
+}
+export interface ConversationSummary {
+  id: string; botId: string; botName: string; status: 'open' | 'needs_support' | 'closed';
+  startedAt: string; lastMessageAt: string; messageCount: number; rating: number | null;
+  pageUrl: string; websiteUrl: string; preview: string; unansweredCount: number;
+}
+export interface ConversationDetail extends Omit<ConversationSummary, 'preview' | 'unansweredCount'> {
+  messages: ConversationMessage[]; visitorId?: string;
+  usage: { inputTokens: number; outputTokens: number; costUsd: number; errors: number };
+  events: { type: string; metadata: any; createdAt: string }[];
+}
+export interface Metrics {
+  totalConversations: number; totalMessages: number; uniqueVisitors: number; avgResponseTimeMs: number | null;
+  positiveFeedback: number; negativeFeedback: number; positiveRate: number | null; unanswered: number;
+  contactClicks: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number;
+  apiErrors: number; providerCalls: number; unpricedCalls: number; needsSupport: number;
+}
+export interface AnalyticsData {
+  range: { from: string; to: string }; scope: string; metrics: Metrics;
+  perBot: (Metrics & { botId: string; botName: string; status: string })[];
+  timeseries: { date: string; conversations: number; messages: number; costUsd: number; errors: number }[];
+  topQuestions: { question: string; count: number; lastAskedAt: string }[];
+  unansweredQuestions: { question: string; count: number; latestAt: string; userMessageId: string; conversationId?: string }[];
+  recentErrors: { id: string; botId: string; botName: string; conversationId: string; provider: string; model: string; code: string; message: string; createdAt: string }[];
+  contactChannels: { label: string; count: number }[];
+  definitions: Record<string, string>;
+}
+export interface PlaygroundResult {
+  ok: boolean; answer?: string; sources?: SourceMessage[]; latencyMs: number; provider?: string | null; providerName?: string | null;
+  model?: string; inputTokens?: number | null; outputTokens?: number | null; costUsd?: number | null;
+  messageId?: string | null; unanswered?: boolean; error?: { code: string; message: string; retryable?: boolean };
+  label?: string;
+}
