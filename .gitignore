@@ -1,6 +1,13 @@
 node_modules/
 .env
+.env.*
+!.env.example
 data/
+artifacts/
+.tmp/
+public/admin/
+public/widget.js
+public/fonts/
 npm-debug.log*
 *service-account*.json
 firebase-debug.log*

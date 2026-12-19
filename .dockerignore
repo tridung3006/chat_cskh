@@ -1,8 +1,11 @@
 .git
 .github
 .env
+.env.*
+.tmp
+artifacts
 data
 node_modules
-npm-debug.log*
-outputs
+tests
+*.log
 *service-account*.json

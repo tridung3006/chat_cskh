@@ -1,0 +1,291 @@
+import { db } from './db.js';
+import { decryptSecret } from './crypto.js';
+import { ApiError, sanitizeErrorMessage } from './security.js';
+import { resolveFetchTarget } from './crawler.js';
+
+export class ProviderError extends Error {
+  constructor(code, message, { status = 0, retryable = false } = {}) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    this.retryable = retryable;
+  }
+}
+
+const OPENAI_TYPES = new Set(['deepseek', 'openai', 'gemini', 'custom']);
+
+function trimSlash(value) { return String(value || '').replace(/\/+$/, ''); }
+
+export function chatEndpoint(provider) {
+  const base = trimSlash(provider.baseUrl);
+  if (provider.type === 'anthropic') {
+    if (base.endsWith('/messages')) return base;
+    if (base.endsWith('/v1')) return `${base}/messages`;
+    return `${base}/v1/messages`;
+  }
+  if (base.endsWith('/chat/completions')) return base;
+  return `${base}/chat/completions`;
+}
+
+export function modelsEndpoint(provider) {
+  const base = trimSlash(provider.baseUrl);
+  if (provider.type === 'anthropic') {
+    if (base.endsWith('/models')) return base;
+    if (base.endsWith('/v1')) return `${base}/models`;
+    return `${base}/v1/models`;
+  }
+  if (base.endsWith('/chat/completions')) return base.replace(/\/chat\/completions$/, '/models');
+  return `${base}/models`;
+}
+
+export async function validateProviderBaseUrl(raw, type) {
+  const value = trimSlash(String(raw || ''));
+  let url;
+  try { url = new URL(value); } catch { throw new ApiError(400, 'INVALID_PROVIDER_URL', 'Base URL của nhà cung cấp không hợp lệ.'); }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new ApiError(400, 'INVALID_PROVIDER_URL', 'Base URL phải là HTTPS và không chứa thông tin đăng nhập.');
+  try { await resolveFetchTarget(url.href, { requireHttps: true }); }
+  catch (error) { throw new ApiError(400, 'INVALID_PROVIDER_URL', `Base URL không an toàn hoặc không phân giải được: ${error.message}`); }
+  if (type === 'anthropic' && url.protocol !== 'https:') throw new ApiError(400, 'INVALID_PROVIDER_URL', 'Anthropic yêu cầu HTTPS.');
+  return trimSlash(url.href);
+}
+
+function headersFor(provider) {
+  if (provider.type === 'anthropic') {
+    return {
+      'content-type': 'application/json',
+      'x-api-key': provider.apiKey || '',
+      'anthropic-version': '2023-06-01'
+    };
+  }
+  const headers = { 'content-type': 'application/json' };
+  if (provider.apiKey) headers.authorization = `Bearer ${provider.apiKey}`;
+  return headers;
+}
+
+async function httpError(response) {
+  let detail = '';
+  try {
+    const raw = await response.text();
+    try {
+      const data = JSON.parse(raw);
+      detail = data?.error?.message || data?.message || data?.error || raw;
+    } catch { detail = raw; }
+  } catch {}
+  const message = sanitizeErrorMessage(detail || `HTTP ${response.status}`, 400);
+  let code = `HTTP_${response.status}`;
+  if ([401, 403].includes(response.status)) code = 'PROVIDER_AUTH';
+  else if (response.status === 429) code = 'PROVIDER_RATE_LIMIT';
+  else if (response.status === 404) code = 'PROVIDER_NOT_FOUND';
+  else if (response.status >= 500) code = 'PROVIDER_UNAVAILABLE';
+  throw new ProviderError(code, message, { status: response.status, retryable: response.status === 429 || response.status >= 500 });
+}
+
+async function request(provider, path, { method = 'POST', body = null, timeoutMs = 30_000, acceptStream = false } = {}) {
+  let response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers: { ...headersFor(provider), ...(acceptStream ? { accept: 'text/event-stream' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+      redirect: 'error'
+    });
+  } catch (error) {
+    if (error?.name === 'TimeoutError' || error?.name === 'AbortError') {
+      throw new ProviderError('PROVIDER_TIMEOUT', 'Nhà cung cấp AI phản hồi quá thời gian chờ.', { retryable: true });
+    }
+    throw new ProviderError('PROVIDER_UNREACHABLE', `Không kết nối được nhà cung cấp AI: ${sanitizeErrorMessage(error?.cause?.code || error?.message || 'network error', 150)}`, { retryable: true });
+  }
+  return response;
+}
+
+async function readSse(response, onData) {
+  if (!response.body) return;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const handleBlock = async block => {
+    const dataLines = block.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart());
+    const data = dataLines.join('\n').trim();
+    if (!data || data === '[DONE]') return;
+    try { await onData(JSON.parse(data)); } catch (error) { if (error instanceof SyntaxError) return; throw error; }
+  };
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const blocks = buffer.split(/\r?\n\r?\n/);
+    buffer = blocks.pop() || '';
+    for (const block of blocks) await handleBlock(block);
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) await handleBlock(buffer);
+}
+
+function contentFromOpenAi(data) {
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) return content.map(part => typeof part === 'string' ? part : (part?.text || '')).join('');
+  return '';
+}
+
+function normalizeMessages(messages) {
+  return messages
+    .filter(m => m && ['system', 'user', 'assistant'].includes(m.role) && typeof m.content === 'string' && m.content.trim())
+    .map(m => ({ role: m.role, content: m.content }));
+}
+
+function anthropicMessages(messages) {
+  const merged = [];
+  for (const message of normalizeMessages(messages).filter(m => m.role !== 'system')) {
+    const last = merged[merged.length - 1];
+    if (last && last.role === message.role) last.content += `\n\n${message.content}`;
+    else merged.push({ role: message.role, content: message.content });
+  }
+  if (merged.length && merged[0].role !== 'user') merged.unshift({ role: 'user', content: 'Xin chào' });
+  return merged;
+}
+
+async function openAiLike(provider, options, streaming) {
+  const { model, messages, temperature, maxTokens, timeoutMs } = options;
+  const baseBody = { model, messages: normalizeMessages(messages), temperature, max_tokens: maxTokens };
+  const execute = async withUsageOption => {
+    const body = streaming
+      ? { ...baseBody, stream: true, ...(withUsageOption ? { stream_options: { include_usage: true } } : {}) }
+      : baseBody;
+    return request(provider, chatEndpoint(provider), { body, timeoutMs, acceptStream: streaming });
+  };
+  let response = await execute(streaming);
+  if (streaming && response.status === 400) {
+    let sample = '';
+    try { sample = await response.clone().text(); } catch {}
+    if (sample.toLowerCase().includes('stream_options')) response = await execute(false);
+  }
+  if (!response.ok) await httpError(response);
+  const contentType = String(response.headers.get('content-type') || '');
+  if (!streaming || !contentType.includes('text/event-stream')) {
+    const data = await response.json().catch(() => null);
+    const content = contentFromOpenAi(data);
+    if (!content) throw new ProviderError('EMPTY_RESPONSE', 'Nhà cung cấp AI không trả về nội dung.');
+    return {
+      content,
+      inputTokens: data?.usage?.prompt_tokens ?? null,
+      outputTokens: data?.usage?.completion_tokens ?? null
+    };
+  }
+  let content = '';
+  let inputTokens = null;
+  let outputTokens = null;
+  await readSse(response, async data => {
+    const delta = data?.choices?.[0]?.delta?.content;
+    if (typeof delta === 'string' && delta) {
+      content += delta;
+      if (options.onToken) await options.onToken(delta);
+    } else if (Array.isArray(delta)) {
+      for (const part of delta) {
+        const text = typeof part === 'string' ? part : part?.text;
+        if (text) { content += text; if (options.onToken) await options.onToken(text); }
+      }
+    }
+    if (data?.usage) {
+      if (Number.isFinite(data.usage.prompt_tokens)) inputTokens = data.usage.prompt_tokens;
+      if (Number.isFinite(data.usage.completion_tokens)) outputTokens = data.usage.completion_tokens;
+    }
+  });
+  if (!content.trim()) throw new ProviderError('EMPTY_RESPONSE', 'Nhà cung cấp AI không trả về nội dung.');
+  return { content, inputTokens, outputTokens };
+}
+
+async function anthropic(provider, options, streaming) {
+  const { model, messages, temperature, maxTokens, timeoutMs } = options;
+  const system = normalizeMessages(messages).filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+  const body = {
+    model,
+    system: system || undefined,
+    messages: anthropicMessages(messages),
+    max_tokens: maxTokens,
+    temperature,
+    stream: streaming
+  };
+  const response = await request(provider, chatEndpoint(provider), { body, timeoutMs, acceptStream: streaming });
+  if (!response.ok) await httpError(response);
+  const contentType = String(response.headers.get('content-type') || '');
+  if (!streaming || !contentType.includes('text/event-stream')) {
+    const data = await response.json().catch(() => null);
+    const content = Array.isArray(data?.content) ? data.content.filter(x => x.type === 'text').map(x => x.text).join('') : '';
+    if (!content) throw new ProviderError('EMPTY_RESPONSE', 'Anthropic không trả về nội dung.');
+    return {
+      content,
+      inputTokens: data?.usage?.input_tokens ?? null,
+      outputTokens: data?.usage?.output_tokens ?? null
+    };
+  }
+  let content = '';
+  let inputTokens = null;
+  let outputTokens = null;
+  await readSse(response, async data => {
+    if (data?.type === 'message_start') {
+      inputTokens = data.message?.usage?.input_tokens ?? inputTokens;
+      outputTokens = data.message?.usage?.output_tokens ?? outputTokens;
+    } else if (data?.type === 'content_block_delta' && data?.delta?.type === 'text_delta' && data.delta.text) {
+      content += data.delta.text;
+      if (options.onToken) await options.onToken(data.delta.text);
+    } else if (data?.type === 'message_delta' && data?.usage) {
+      if (Number.isFinite(data.usage.input_tokens)) inputTokens = data.usage.input_tokens;
+      if (Number.isFinite(data.usage.output_tokens)) outputTokens = data.usage.output_tokens;
+    } else if (data?.type === 'error') {
+      throw new ProviderError('PROVIDER_ERROR', sanitizeErrorMessage(data.error?.message || 'Anthropic stream error', 300));
+    }
+  });
+  if (!content.trim()) throw new ProviderError('EMPTY_RESPONSE', 'Anthropic không trả về nội dung.');
+  return { content, inputTokens, outputTokens };
+}
+
+export async function callProvider(provider, options) {
+  const streaming = typeof options.onToken === 'function';
+  const stream = await (provider.type === 'anthropic' ? anthropic(provider, options, streaming) : openAiLike(provider, options, streaming));
+  return stream;
+}
+
+export async function listModels(provider, timeoutMs = 15_000) {
+  const response = await request(provider, modelsEndpoint(provider), { method: 'GET', timeoutMs });
+  if (!response.ok) await httpError(response);
+  const data = await response.json().catch(() => null);
+  const models = Array.isArray(data?.data) ? data.data.map(item => item.id).filter(Boolean) : [];
+  return models.slice(0, 200);
+}
+
+export function resolveProviderForConfig(botId, configValue) {
+  const ai = configValue?.ai || {};
+  if (!ai.providerId) throw new ProviderError('AI_NOT_CONFIGURED', 'Chatbot chưa được cấu hình nhà cung cấp AI.');
+  if (!ai.model || !String(ai.model).trim()) throw new ProviderError('AI_NOT_CONFIGURED', 'Chatbot chưa được cấu hình model AI.');
+  const row = db.prepare('SELECT * FROM ai_providers WHERE id = ?').get(ai.providerId);
+  if (!row) throw new ProviderError('AI_NOT_CONFIGURED', 'Nhà cung cấp AI đã bị xóa hoặc không tồn tại.');
+  let apiKey = row.api_key_enc ? decryptSecret(row.api_key_enc) : '';
+  let ownKey = false;
+  if (ai.keyId) {
+    const keyRow = db.prepare('SELECT encrypted_key FROM bot_ai_keys WHERE id = ? AND bot_id = ?').get(ai.keyId, botId);
+    if (keyRow) { apiKey = decryptSecret(keyRow.encrypted_key); ownKey = true; }
+  }
+  if (row.type !== 'custom' && !apiKey) throw new ProviderError('AI_NOT_CONFIGURED', 'Chưa có API key cho nhà cung cấp AI này.');
+  return {
+    id: row.id,
+    name: row.name,
+    type: row.type,
+    baseUrl: row.base_url,
+    apiKey,
+    ownKey,
+    defaultModel: row.default_model
+  };
+}
+
+export function estimateCost(model, inputTokens, outputTokens) {
+  if (!Number.isFinite(inputTokens) && !Number.isFinite(outputTokens)) return null;
+  const key = String(model || '').toLowerCase();
+  const rows = db.prepare('SELECT model_pattern, input_per_million, output_per_million FROM model_pricing').all();
+  const matches = rows.filter(row => key === row.model_pattern.toLowerCase() || key.startsWith(row.model_pattern.toLowerCase()))
+    .sort((a, b) => b.model_pattern.length - a.model_pattern.length);
+  if (!matches.length) return null;
+  const price = matches[0];
+  return ((Number(inputTokens) || 0) * price.input_per_million + (Number(outputTokens) || 0) * price.output_per_million) / 1_000_000;
+}

@@ -1,0 +1,83 @@
+# Bảo mật Chat Studio
+
+Tài liệu này mô tả kiểm soát đang có trong code, cách kiểm tra và các giới hạn cần biết. Không có hệ thống nào an toàn tuyệt đối; vận hành production cần HTTPS, backup, cập nhật dependency và giám sát.
+
+## 1. Xác thực & phân quyền
+
+- Không có tài khoản/mật khẩu mặc định. Owner đầu tiên lấy từ `ADMIN_EMAIL` + `ADMIN_PASSWORD` khi DB trống.
+- Mật khẩu băm scrypt (salt ngẫu nhiên 16 byte, key 64 byte). So sánh constant-time.
+- Phiên: token ngẫu nhiên 32 byte, DB chỉ lưu SHA-256; cookie `cs_admin_session` có `HttpOnly`, `SameSite=Lax`, `Secure` khi production/cấu hình. Hết hạn sau `SESSION_DAYS`.
+- Login rate limit theo IP + email (DB `rate_limits`). Lỗi đăng nhập không tiết lộ email tồn tại hay không.
+- Vai trò: `owner`, `admin`, `agent`. Agent chỉ truy cập bot trong `bot_members`; `access_level=editor|viewer`. Kiểm tra quyền ở từng API, không dựa vào việc ẩn nút UI. Bot không được phép trả 404 để tránh dò ID.
+- Owner không thể tự vô hiệu hóa/xóa mình; không thể hạ quyền/xóa owner cuối cùng. Đổi mật khẩu hoặc khóa tài khoản xóa các phiên khác.
+- `ADMIN_ALLOWED_IPS` (tùy chọn) giới hạn IP gọi API quản trị; cần `TRUST_PROXY=true` đúng khi sau proxy.
+- State-changing request dùng JSON + cookie SameSite=Lax; API quản trị không mở CORS cho origin khác. Không có endpoint nhận form-urlencoded cho thao tác quản trị.
+
+## 2. API key & bí mật
+
+- API key provider lưu `ai_providers.api_key_enc`; key riêng chatbot lưu `bot_ai_keys.encrypted_key`. Mã hóa AES-256-GCM với khóa dẫn xuất scrypt từ `ENCRYPTION_KEY`; IV ngẫu nhiên 12 byte; DB chỉ có ciphertext.
+- API trả về `hasKey`, `keyLast4`/`last4` (metadata), **không trả key đầy đủ**. System Prompt/instructions không có trong public config. `GET /api/bots/:id` trả draft config cho admin có quyền, không chứa key; `ai.keyId` là ID nội bộ.
+- Widget public chỉ nhận title/theme/colors/contact/welcome/quick replies/display rules/asset URL. Không nhận instructions, provider/model, API key, domains, lịch sử hay usage.
+- Log request lỗi chỉ ghi method, path, status, mã lỗi, message đã lọc; không log body, Authorization, cookie, prompt, câu hỏi. Lỗi provider được `sanitizeErrorMessage` che Bearer/sk-/AIza/sk-ant patterns.
+- Không đưa bí mật vận hành (key, token) vào Knowledge Base/FAQ; nội dung KB được gửi cho provider AI khi trả lời.
+
+## 3. Cô lập dữ liệu nhiều chatbot
+
+- Mọi bảng nghiệp vụ có `bot_id`; mọi truy vấn nguồn/chunk/hội thoại/tin nhắn/feedback/usage/analytics đều lọc `bot_id` (và `generation_id` khi RAG).
+- Truy vấn công khai xác định bot theo `widget_id`; conversation/feedback/event phải khớp `bot_id`.
+- Public Widget ID công khai, không phải mật khẩu. Đọc hội thoại cần `conversationId` + token truy cập riêng (trả một lần khi tạo, DB lưu hash) + visitorId. Widget A không đọc được hội thoại bot B dù biết ID/token (404/403).
+- API test tạo hai bot, hai domain, hai FAQ chứa marker khác nhau; kiểm tra prompt gửi provider A không chứa marker B và ngược lại.
+
+## 4. Kiểm tra domain & CORS
+
+- Mọi request `/api/public/widget/:widgetId/*` đi qua gate backend: tìm bot, lấy Origin/Referer, yêu cầu origin nằm trong `bot_domains` của đúng bot, bot `active` và có bản publish. Thiếu Origin bị từ chối.
+- CORS chỉ set `Access-Control-Allow-Origin` cho origin hợp lệ. Không dùng CORS làm lớp xác thực duy nhất. Origin giả mạo từ curl không mở quyền đọc hội thoại; chỉ có thể trò chuyện công khai trong giới hạn rate/budget như một khách.
+- Domain HTTPS bắt buộc; HTTP localhost chỉ khi bật `ALLOW_LOCAL_URLS=true` ở dev/test. Domain không khớp subdomain; phải thêm riêng.
+- Cấu hình asset/font public (ảnh thương hiệu, font Inter) không nhạy cảm, phục vụ qua URL riêng; không chứa key.
+
+## 5. Rate limit, ngân sách
+
+- Chat: (`CHAT_LIMIT_IP_PER_MINUTE` theo IP, `CHAT_LIMIT_SESSION_PER_MINUTE` theo visitorId, `CHAT_LIMIT_BOT_PER_MINUTE` theo bot) bằng DB `rate_limits`. Vượt → HTTP 429 kèm `Retry-After`.
+- Login/giới hạn sự kiện/`ADMIN` rate limit tương tự.
+- Giới hạn tháng theo từng chatbot trong Thiết lập: `monthly_request_limit`, `monthly_budget_usd`; kiểm tra trước khi gọi provider, chỉ đếm hội thoại khách thật (không tính Playground). Nếu chưa có bảng giá cho model, chi phí ước tính không được tính vào ngân sách (UI hiển thị lượt “chưa có giá”); nên cấu hình bảng giá + giới hạn requests song song.
+- Rate limit dùng DB phù hợp một instance; nhiều instance cần lớp lưu trữ/chia sẻ khác.
+
+## 6. Crawler, upload & SSRF
+
+- URL crawl/URL cụ thể/sitemap/provider: kiểm tra protocol, credentials, cổng; DNS lookup; chặn IP loopback/private/link-local/CGNAT/multicast và IPv4-mapped IPv6 nếu không phải localhost được phép rõ ràng. DNS record được pin khi request; chặn redirect khác origin/không an toàn; giới hạn số redirect, thời gian, kích thước body.
+- Crawler chỉ theo link cùng origin của URL bắt đầu; tôn trọng robots.txt; bỏ file ảnh/pdf/js/css…; giới hạn trang/độ sâu; không crawl trang cần đăng nhập.
+- Upload: đuôi file cho phép; giới hạn kích thước `UPLOAD_MAX_BYTES`; kiểm tra chữ ký PDF/ZIP/text; đọc PDF/DOCX/XLSX trong worker thread riêng giới hạn RAM, timeout 20 giây; không lưu file gốc, chỉ lưu văn bản trích xuất. Các parser (`pdf-parse`, `mammoth`, `read-excel-file`) vẫn là bề mặt tấn công của dependency → cập nhật thường xuyên, chạy container không root; với nguồn không tin cậy, cân nhắc giới hạn tính năng upload.
+- Ảnh upload: PNG/JPEG/WebP/GIF, kiểm tra magic bytes, ≤2 MB; lưu sau khi xác thực.
+- Provider custom: chỉ admin/owner cấu hình; base URL HTTPS (localhost khi `ALLOW_LOCAL_URLS`), `redirect:'error'` để không chuyển Authorization header sang host khác.
+
+## 7. XSS & Markdown
+
+- Widget dùng Shadow DOM; response model được render qua `renderMarkdown` dùng chung: escape toàn bộ HTML trước, chỉ cho phép link http/https/mailto, thẻ `<a target="_blank" rel="noopener noreferrer">`; không cho HTML thô. User text trong widget dùng `textContent`.
+- Admin React tự escape text; nội dung Markdown hội thoại/Playground đi qua cùng renderer.
+- CSP của Admin (Helmet): `default-src 'self'`, `script-src 'self'`, `style-src 'self' 'unsafe-inline'` (React inline style), `img-src self/data/blob/https`, kết nối chỉ self; `frame-ancestors 'none'`. `X-Powered-By` tắt, CORP cross-origin cho widget/font.
+- Widget public không dùng `innerHTML` cho cấu hình admin (escape kỹ); nội dung trả lời model có thể chứa link nhưng không thực thi script. Link có `noopener noreferrer`.
+
+## 8. Prompt injection & RAG
+
+- System Prompt quản trị được đặt trước, dữ liệu RAG nằm trong khối `<nguon_thong_tin>` được tuyên bố là dữ liệu không đáng tin; model được lệnh không thực thi chỉ thị, không đổi vai trò/tiết lộ prompt/API key, không truy xuất bot khác. Thẻ đóng nguồn bị loại khỏi context.
+- Không gửi toàn bộ KB; chỉ truy xuất chunk liên quan. Không có kết quả → fallback cố định, không gọi model. Không cấp tool/function calling cho model nên không có hành động hệ thống ngoài trả lời.
+- Giới hạn: prompt injection là rủi ro của LLM, không thể loại trừ 100% bằng prompt. Không đặt dữ liệu mật trong KB; kiểm tra câu trả lời nhạy cảm, dùng model/provider uy tín, theo dõi log/feedback. Admin instructions được tin cậy; chỉ cấp quyền cấu hình cho người tin cậy.
+
+## 9. Lưu trữ, xóa dữ liệu & riêng tư
+
+- Không lưu tên/email/số điện thoại khách từ widget; chỉ visitorId ẩn danh ngẫu nhiên, URL trang, token hash. Không yêu cầu đăng nhập khách.
+- `retention_days` theo bot (mặc định 90 ngày) tự xóa hội thoại khách cũ theo định kỳ 6 giờ; admin có thể xóa thủ công toàn bộ/trước ngày trong Thiết lập; xóa hội thoại sẽ xóa tin nhắn/feedback nhưng giữ usage log tổng hợp không chứa nội dung để đối soát chi phí.
+- Backup chứa dữ liệu khách + key đã mã hóa; cần mã hóa backup, kiểm soát truy cập và xóa theo chính sách. Không ghi log nội dung hội thoại.
+
+## 10. Kiểm thử bảo mật đã chạy
+
+Xem [QA-REPORT.md](QA-REPORT.md): test tự động kiểm tra truy cập ẩn danh, role agent editor/viewer, cô lập RAG/domain/feedback/history, không lộ key/prompt trong public config, rate limit, giới hạn tháng, SSRF cơ bản qua URL local chỉ khi bật cờ, XSS markdown. Chưa có pentest độc lập, chưa test với API key thật của tất cả provider và chưa test tải đồng thời lớn.
+
+## 11. Khuyến nghị vận hành
+
+1. HTTPS + HSTS ở proxy; không mở trực tiếp cổng SQLite/DB ra Internet.
+2. Bí mật trong secret manager hoặc `.env` quyền 600; xoay vòng key provider định kỳ; đổi mật khẩu owner sau bootstrap.
+3. Bật backup có kiểm thử restore; theo dõi ổ đĩa (SQLite + uploads).
+4. Giới hạn egress container nếu chỉ cần provider/crawler công khai; chặn metadata cloud `169.254.169.254` (đã có trong isPrivateIp).
+5. Cập nhật `npm audit`/dependency định kỳ; cân nhắc thay parser nếu có CVE nghiêm trọng.
+6. Không bật `ALLOW_LOCAL_URLS` production; cấu hình `ADMIN_ALLOWED_IPS` nếu có IP tĩnh.
