@@ -22,7 +22,7 @@ setInterval(() => {
   try { purgeExpiredConversations(); } catch (error) { console.error(JSON.stringify({ event: 'retention_failed', message: error.message })); }
 }, 6 * 3_600_000).unref();
 
-const server = app.listen(config.port, () => {
+const server = app.listen(config.port, '127.0.0.1', () => {
   console.info(`Chat Studio đang lắng nghe tại http://127.0.0.1:${config.port} (${config.nodeEnv})`);
 });
 

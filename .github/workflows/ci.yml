@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches-ignore: [main]
   pull_request:
 
 permissions:
@@ -22,3 +21,25 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm test
+
+  deploy:
+    name: Deploy
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    concurrency: production
+    runs-on: [self-hosted, linux, ARM64, chat-cskh]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/chat_cskh/runtime/node_modules/.bin:$PATH"
+          npm ci --no-audit --no-fund
+          npm run build
+          for d in server shared public node_modules; do rsync -a --delete "$d/" "$HOME/chat_cskh/$d/"; done
+          cp package*.json "$HOME/chat_cskh/"
+          pm2 restart chat-cskh
+          curl -fsS --retry 10 --retry-delay 2 --retry-connrefused http://127.0.0.1:18425/api/health | grep -F '"ok":true'
