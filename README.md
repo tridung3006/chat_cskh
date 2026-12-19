@@ -1,6 +1,6 @@
 # Chat Studio
 
-Nền tảng quản lý **AI chatbot đa website**, tự lưu trữ: mỗi chatbot có cấu hình AI, System Prompt, Knowledge Base, giao diện, domain, lịch sử hội thoại và báo cáo riêng. Quản trị viên chỉ cần dán một đoạn `<script>` trước `</head>` để đưa chatbot lên website — không cần sửa source website, không cần backend riêng.
+Nền tảng quản lý **AI chatbot đa website và Contact Widget đa kênh**, tự lưu trữ: mỗi chatbot có cấu hình AI, System Prompt, Knowledge Base, giao diện, domain, lịch sử hội thoại và báo cáo riêng. Quản trị viên chỉ cần dán một đoạn `<script>` trước `</head>` để đưa widget lên website — không cần sửa source website, không cần backend riêng.
 
 Phiên bản 2.0 thay thế kiến trúc đơn chatbot (một `settings.enc` + một RAG index dùng chung) bằng nền tảng nhiều chatbot trên **Node.js 24 + Express + SQLite (`node:sqlite`)**, Admin Portal **React + TypeScript + Vite**, widget **Shadow DOM** đóng gói bằng esbuild. Dữ liệu nằm trong volume `data/` nên còn nguyên sau restart/redeploy. Có sẵn migration không phá dữ liệu từ phiên bản cũ.
 
@@ -13,11 +13,13 @@ Phiên bản 2.0 thay thế kiến trúc đơn chatbot (một `settings.enc` + m
 - **Bot Instructions có cấu trúc:** vai trò, phạm vi, quy tắc trả lời, giọng điệu, ngôn ngữ, chủ đề cấm, xử lý khi thiếu thông tin, chuyển nhân viên. Lưu nháp, publish, lịch sử phiên bản, khôi phục vào bản nháp.
 - **Knowledge Base độc lập:** Website Crawl, URL cụ thể, Sitemap, tệp PDF/DOCX/XLSX/TXT/CSV/Markdown, nội dung nhập tay, FAQ. Trạng thái nguồn, lỗi, retry, preview, tìm kiếm, re-index từng nguồn/toàn bộ, indexing nền.
 - **RAG theo thế hệ:** mỗi lần lập chỉ mục tạo generation mới và chỉ chuyển active sau khi thành công; lỗi giữ nguyên phiên bản cũ. Tìm kiếm từ khóa BM25 tiếng Việt có dấu/không dấu, ưu tiên nguồn “chính thức”, chỉ gửi các đoạn liên quan vào LLM.
-- **Appearance Split View:** cấu hình branding, màu, font, avatar/logo/launcher, kích thước, vị trí, light/dark, kênh liên hệ, display rules theo thiết bị/URL/giờ làm việc; Live Preview desktop/mobile cập nhật ngay.
+- **Appearance Split View:** cấu hình branding, màu, font, avatar/logo, kích thước cửa sổ chat, light/dark, display rules theo thiết bị/URL/giờ làm việc; **Live Preview tương tác dùng đúng runtime của widget thật** (cùng `widget-core.js`) trên desktop/mobile.
+- **Contact Widget Builder:** thay thế danh sách kênh cũ bằng trình quản lý động: ba chế độ **Multi-channel Contact / AI Chat Only / Contact Only**, nút chính (icon/ảnh upload, màu, kích thước, bo góc, viền, bóng, hiệu ứng hover/click/mở, đổi icon khi mở, z-index), vô hạn kênh liên hệ, kéo-thả sắp xếp, ẩn theo desktop/mobile, bật/tắt, nhân bản, template Zalo/Messenger/WhatsApp/Facebook/Instagram/Telegram/TikTok/X/Hotline/Email/AI/Custom, cấu hình action độc lập với icon, **3 mức kế thừa default → widget → channel override**, upload logo có xử lý tự động. Kênh tùy chỉnh hoàn toàn (tên bất kỳ + logo + URL/action) hiển thị ngay, không cần code hay rebuild.
+- **Logo thông minh:** upload PNG/JPG/JPEG/WebP/SVG tối đa 2 MB; SVG được sanitize nghiêm ngặt rồi rasterize thành PNG; tự cắt khoảng trống trong suốt cho ảnh có alpha, giữ ảnh nền đục nguyên vẹn, chuẩn hóa tối đa 256 px, giữ tỷ lệ, giữ nền trong suốt; phân tích màu chủ đạo, đề xuất nền/chữ tương phản và cảnh báo nếu độ tương phản chữ/nền dưới ngưỡng. Ba chế độ logo: icon trên nền màu, full image, transparent. Hệ thống không tự đổi màu logo và không xóa nền ảnh đục thay admin.
 - **Playground:** chat thử với bản nháp đã lưu, so sánh với bản đã publish, xem thời gian, token, chi phí ước tính, nguồn RAG, lỗi provider.
 - **Conversations:** tìm kiếm/lọc theo chatbot, trạng thái, thời gian; cột thông tin thu gọn; đánh dấu cần hỗ trợ; export CSV; chuyển câu hỏi chưa được giải đáp thành FAQ.
-- **Analytics thực tế:** hội thoại, tin nhắn, khách ẩn danh, thời gian phản hồi, feedback, câu chưa giải đáp, câu hỏi phổ biến, lượt bấm kênh liên hệ, token, chi phí ước tính, lỗi API. Có định nghĩa chỉ số rõ ràng; không suy diễn tỷ lệ giải quyết thành công.
-- **Widget khách hàng:** launcher, cửa sổ chat, welcome, câu hỏi gợi ý, quick replies, streaming, typing indicator, Markdown an toàn, link, copy, thumbs up/down, retry, reset, kênh liên hệ, giữ hội thoại khi chuyển trang (sessionStorage), trạng thái loading/empty/error/offline, cách ly Shadow DOM, responsive.
+- **Analytics thực tế:** hội thoại, tin nhắn, khách ẩn danh, thời gian phản hồi, feedback, câu chưa giải đáp, câu hỏi phổ biến, token, chi phí ước tính, lỗi API; **Contact Widget Analytics** riêng cho lượt hiển thị widget, lượt mở danh sách, click từng kênh và tỷ lệ click, lượt mở AI Chatbot, hội thoại AI thực tế, so sánh kênh, tỷ lệ click theo desktop/mobile, phân bổ theo ngày/giờ (UTC), top URL trang và phần trăm tỷ trọng. Nêu rõ click kênh không phải xác nhận tin nhắn đã gửi thành công qua nền tảng ngoài. Có định nghĩa chỉ số rõ ràng; không suy diễn tỷ lệ giải quyết thành công.
+- **Widget khách hàng:** widget liên hệ nổi với nút chính cấu hình được (mặc định tròn 64 px, icon điện thoại, nền tối, offset 32 px desktop / 16 px mobile); **Multi-channel Contact** mở danh sách kênh dọc từ dưới lên, kênh là nút tròn 56 px; **hover cùng nút** mở rộng tại chỗ thành viên thuốc (gắn cạnh cố định theo trái/phải, không nhảy vị trí, không thanh cuộn ngang), logo ở bên trái, tên hiện dần, thời lượng/easing cấu hình được; **AI Chat Only** mở thẳng chatbot; **Contact Only** không tạo DOM cửa sổ chat, không gọi LLM/API key/Knowledge Base. Mobile có 3 kiểu tên kênh; ESC/click ngoài/tự thu gọn đóng menu; lịch sử chat giữ nguyên khi đóng/mở lại. Cửa sổ chat vẫn có welcome, câu hỏi gợi ý, quick replies, streaming SSE, typing indicator, Markdown an toàn, nguồn, copy, thumbs up/down, retry, reset, offline/error; Shadow DOM cách ly CSS, không làm shift layout trang, nhiều kênh bị giới hạn theo viewport.
 - **Bảo mật backend:** phiên cookie HttpOnly, phân quyền owner/admin/agent theo bot (editor/viewer), rate limit theo IP/visitor/bot, giới hạn ngân sách & request hàng tháng, kiểm tra domain mọi request công khai, token truy cập hội thoại riêng, chống SSRF crawler, kiểm tra loại/kích thước tệp, audit log.
 
 ## Chạy nhanh (local)
@@ -62,7 +64,7 @@ Volume `chat-studio-data` giữ database SQLite, ảnh thương hiệu và cấu
 ## Nhúng chatbot vào website
 
 1. Tạo chatbot trong **Chatbots → Tạo chatbot** (có thể bỏ qua bước, hoàn tất sau).
-2. Cấu hình AI, Knowledge Base, System Prompt, giao diện; **Publish**.
+2. Cấu hình AI, Knowledge Base, System Prompt, giao diện; **Publish**. Có thể chọn **Contact Only** trong Contact Widget → Chế độ nếu chỉ muốn dùng các kênh liên hệ: khi đó không cần AI Provider, API key hay Knowledge Base.
 3. Trong tab **Cài đặt mã nhúng**, thêm domain website vào Allowed Domains rồi sao chép mã:
 
 ```html
@@ -85,6 +87,8 @@ server/
   config.js, db.js        cấu hình env; schema SQLite & bootstrap owner
   auth.js, crypto.js      phiên, phân quyền theo bot, mã hóa/băm
   bot-config.js           schema & chuẩn hóa cấu hình, public config
+  image-processor.js      xử lý logo: kiểm tra ảnh, sanitize SVG, trim, resize, phân tích màu/tương phản
+  contact-widget-migration.js  migration một lần cấu hình cũ → contactWidget (giữ mode AI Chat Only)
   bot-service.js          vòng đời bot, draft/publish/version, domain, asset
   knowledge.js, rag.js    nguồn, job nền, thế hệ chỉ mục, BM25 tiếng Việt
   crawler.js              crawler an toàn (chặn SSRF, robots.txt, sitemap)
@@ -94,8 +98,8 @@ server/
   routes/                  auth, bots, knowledge, playground, conversations,
                            analytics, providers, settings, public (widget)
 admin/                    React + TypeScript + Vite Admin Portal
-widget/src/               widget khách hàng (Shadow DOM) + CSS
-shared/                   renderer Markdown an toàn dùng chung admin/widget
+widget/src/               widget-core.js dùng chung cho widget thật & Live Preview; entry + CSS
+shared/                   contact-widget.js (schema, template, normalize/resolve) và Markdown an toàn
 scripts/                  build-widget, migrate-legacy, mock provider cho dev
 tests/                    unit + API end-to-end + migration (node:test)
 docs/                     kiến trúc, triển khai, bảo mật, migration, QA
@@ -108,7 +112,7 @@ npm test                      # unit + API nhiều chatbot + migration (cần No
 npm run build                 # kiểm tra build Admin + widget
 ```
 
-Bộ API test dùng một OpenAI-compatible mock server (stream + non-stream), tạo **hai chatbot thật trong database tạm**, kiểm tra cô lập RAG/domain, streaming SSE, feedback, phân quyền agent, lỗi provider, rate limit, ngân sách, lỗi indexing giữ thế hệ cũ và khởi động lại vẫn giữ dữ liệu. Test migration tạo dữ liệu `settings.enc` + `index.json` phiên bản cũ và kiểm tra prompt, API key, file, URL, giao diện, icon được giữ lại.
+Bộ test hiện có **32 ca** (chạy `node --test`): API test dùng một OpenAI-compatible mock server (stream + non-stream), tạo chatbot thật trong database tạm, kiểm tra cô lập RAG/domain, streaming SSE, feedback, phân quyền agent, lỗi provider, rate limit, ngân sách, lỗi indexing giữ thế hệ cũ và khởi động lại vẫn giữ dữ liệu. Test Contact Widget kiểm tra ba mode, publish Contact Only không cần AI, chặn chat/Playground khi không có AI, 20 kênh không cần code/rebuild, kế thừa override, normalize URL an toàn, upload PNG/SVG thực sự qua Sharp, sanitize SVG, trim/đề xuất màu, cô lập asset theo bot, analytics impressions/menu/click/thiết bị/trang và nhân bản bot remap asset. Test migration tạo dữ liệu `settings.enc` + `index.json` phiên bản cũ và kiểm tra prompt, API key, file, URL, giao diện, icon được giữ lại.
 
 ## Tài liệu
 
@@ -125,3 +129,5 @@ Bộ API test dùng một OpenAI-compatible mock server (stream + non-stream), t
 - Chống prompt injection bằng cách tách System Prompt khỏi dữ liệu RAG, đánh dấu dữ liệu nguồn là không đáng tin và không gửi toàn bộ KB; không có hệ thống nào đảm bảo chống injection tuyệt đối. Không đưa bí mật vận hành vào Knowledge Base.
 - Bộ test dùng mock provider. Cần UAT với API key thật của từng provider trước khi vận hành production; chi phí trong báo cáo là ước tính theo bảng giá bạn cấu hình.
 - Không có đăng ký tự phục vụ, quên mật khẩu qua email hay billing. Owner tạo tài khoản trong **Cài đặt → Đội ngũ & phân quyền**.
+- **Contact Only** không gọi LLM, không cần AI Provider/API key/Knowledge Base; endpoint public chat và Playground của bot này trả lỗi rõ ràng. Multi-channel chỉ bắt buộc cấu hình AI khi có kênh AI Chatbot đang bật; nếu chỉ dùng kênh ngoài thì không cần provider.
+- **Logo upload** dùng Sharp (cài tự động qua `npm ci`, có prebuilt native binary cho nền tảng phổ biến). SVG chỉ được phục vụ dưới dạng PNG đã rasterize sau khi sanitize; ảnh đục không bị trim/cắt nền, ảnh có alpha được cắt phần trong suốt thừa. Analytics dùng múi giờ UTC cho phân bổ ngày/giờ.

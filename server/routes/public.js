@@ -6,6 +6,7 @@ import { db, nowIso, transaction } from '../db.js';
 import { newId, randomToken, sha256, safeEqualText } from '../crypto.js';
 import { ApiError, clientIp, consumeRateLimit, originFromRequest, sanitizeErrorMessage } from '../security.js';
 import { publicWidgetConfig } from '../bot-config.js';
+import { contactWidgetAiAllowed } from '../../shared/contact-widget.js';
 import { getPublishedConfig } from '../bot-service.js';
 import { searchBotKnowledge, publicSources } from '../rag.js';
 import { insertMessage, runModelTurn, recordFallbackReply } from '../chat.js';
@@ -126,6 +127,9 @@ router.post('/widget/:widgetId/chat', express.json({ limit: '64kb' }), async (re
   try {
     const bot = req.publicBot;
     const cfg = req.publicConfig;
+    if (!contactWidgetAiAllowed(cfg.appearance?.contactWidget)) {
+      throw new ApiError(403, cfg.appearance?.contactWidget?.mode === 'contact_only' ? 'CONTACT_ONLY_MODE' : 'AI_DISABLED', 'Chatbot này hiện không sử dụng trợ lý AI. Vui lòng chọn một kênh liên hệ khác.');
+    }
     const body = req.body || {};
     const question = typeof body.message === 'string' ? body.message.trim().replace(/\0/g, '') : '';
     if (question.length < 2 || question.length > 1000) throw new ApiError(400, 'INVALID_MESSAGE', 'Câu hỏi phải từ 2 đến 1000 ký tự.');
@@ -247,7 +251,10 @@ router.post('/widget/:widgetId/feedback', express.json({ limit: '16kb' }), (req,
 router.post('/widget/:widgetId/events', express.json({ limit: '16kb' }), (req, res) => {
   const bot = req.publicBot;
   limitOrThrow(`events:ip:${bot.id}:${clientIp(req)}`, 120, 60);
-  const allowed = new Set(['contact_click', 'widget_open', 'widget_close', 'auto_open']);
+  const allowed = new Set([
+    'contact_click', 'widget_impression', 'contact_menu_open', 'contact_menu_close',
+    'ai_chat_open', 'ai_chat_close', 'widget_open', 'widget_close', 'auto_open'
+  ]);
   const eventType = String(req.body?.event || '');
   if (!allowed.has(eventType)) throw new ApiError(400, 'INVALID_EVENT', 'Loại sự kiện không hợp lệ.');
   let visitorId = null;
@@ -261,10 +268,15 @@ router.post('/widget/:widgetId/events', express.json({ limit: '16kb' }), (req, r
     }
   }
   const meta = {};
+  const rawDevice = String(req.body?.device || '');
+  if (['desktop', 'mobile'].includes(rawDevice)) meta.device = rawDevice;
   if (eventType === 'contact_click') {
-    meta.channel = String(req.body?.channel || 'custom').slice(0, 30);
-    meta.type = String(req.body?.channelType || '').slice(0, 30);
-    meta.label = String(req.body?.label || '').slice(0, 80);
+    meta.channelId = String(req.body?.channelId || req.body?.channel || 'custom').slice(0, 80);
+    meta.channel = meta.channelId;
+    meta.channelName = String(req.body?.channelName || req.body?.label || 'Liên hệ').slice(0, 120);
+    meta.type = String(req.body?.channelType || req.body?.actionType || '').slice(0, 30);
+    meta.actionType = String(req.body?.actionType || req.body?.channelType || '').slice(0, 30);
+    meta.label = String(req.body?.label || req.body?.channelName || 'Liên hệ').slice(0, 120);
   }
   if (eventType === 'auto_open') meta.seconds = Number(req.body?.seconds) || 0;
   db.prepare('INSERT INTO analytics_events(bot_id, conversation_id, visitor_id, event_type, metadata_json, page_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')

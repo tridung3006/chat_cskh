@@ -11,14 +11,14 @@ Mục tiêu: chuyển **không mất dữ liệu** từ bản cũ (`ADMIN_TOKEN`
 | `model`, `deepseekKey` | Provider “DeepSeek (di chuyển)”, model, API key mã hóa bằng khóa mới |
 | `websiteUrl`, `origins` | Bot website + `bot_domains` |
 | `commands` | `conversation.quickReplies` (URL HTTPS) |
-| `zaloUrl`, `messengerUrl`, `contactVisibility` | Kênh liên hệ Zalo/Messenger + bật/tắt |
+| `zaloUrl`, `messengerUrl`, `contactVisibility` | `appearance.contactChannels` cũ **và** `contactWidget.channels` (kênh Zalo/Messenger + bật/tắt); widget nhận mode `multi_channel` với nút chính dạng điện thoại |
 | `customText` | Nguồn “Nội dung nhập tay (di chuyển)” |
 | `extraUrls` | Nguồn “URL cụ thể (N)” |
 | `knowledgeFiles` | Nguồn tệp (nội dung văn bản đã trích xuất, `content_json`) |
 | `crawlEnabled` + `websiteUrl` | Nguồn Website Crawl (chưa tự crawl lại ngay) |
 | `index.json` chunks | Generation `legacy_import` + `knowledge_chunks` (chỉ mục tìm kiếm dùng được ngay) |
 | `iconVersion` + `data/bot-icon.bin` | Asset avatar của bot |
-| `contactIcons.*` + `data/contact-icon-*.bin` | Asset iconUrl tùy chỉnh cho kênh Zalo/Messenger |
+| `contactIcons.*` + `data/contact-icon-*.bin` | Asset iconUrl tùy chỉnh cho kênh Zalo/Messenger; `contactIcons.launcher` được giữ làm ảnh nút liên hệ chính (`contactWidget.launcher.iconAssetId`) |
 | (tùy chọn) Firestore `ragBots/<FIREBASE_BOT_ID>/chunks`, `knowledgeFiles` | Dùng khi local không có index/file; bật `FIREBASE_ENABLED=true` và cung cấp credentials |
 
 ## Điều kiện & chuẩn bị
@@ -66,5 +66,6 @@ Migration không sửa file cũ và không đụng môi trường production cũ
 
 - Không chuyển lịch sử hội thoại cũ vì bản cũ không lưu hội thoại (chỉ RAM tab).
 - Prompt cũ được giữ trong `rules` cùng hướng dẫn mặc định mới; nếu muốn System Prompt y hệt bản cũ, có thể chỉnh lại trong tab AI Configuration.
-- Icon `contactIcons.launcher` (nút liên hệ điện thoại cũ) không còn là launcher vì mô hình widget mới dùng nút nổi mở chat trực tiếp; avatar AI và icon kênh Zalo/Messenger được giữ.
+- Icon `contactIcons.launcher` (nút liên hệ điện thoại cũ) được copy thành asset và gán cho `contactWidget.launcher.iconAssetId`; lần migrate mới dùng `mode=multi_channel` nên nút mở danh sách Zalo/Messenger/AI. Với chatbot đã tồn tại từ bản 2.0 trước cập nhật này, migration không đổi hành vi: thêm `contactWidget` mode `ai_chat`, giữ nguyên launcher/icon cũ trong `appearance.assets`; admin có thể chuyển sang Multi-channel/Contact Only trong tab Contact Widget và publish lại.
+- Migration Contact Widget chạy tự động một lần khi khởi động (`settings.contact_widget_migration_version=1`) trên cả draft và version đã publish; không xóa `appearance.contactChannels` cũ hay file gốc. Nếu cần quay lại bản cũ, khôi phục backup `data/` như mục Rollback.
 - Firebase chỉ đọc khi local không có chunk/file; không đồng bộ hai chiều. Sau migration, nguồn dữ liệu chính thức là SQLite.

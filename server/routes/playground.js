@@ -7,6 +7,7 @@ import { ah } from '../http.js';
 import { getDraftConfig, getPublishedConfig, getBotRow } from '../bot-service.js';
 import { searchBotKnowledge, adminSources } from '../rag.js';
 import { insertMessage, runModelTurn, recordFallbackReply } from '../chat.js';
+import { contactWidgetAiAllowed } from '../../shared/contact-widget.js';
 
 const router = express.Router({ mergeParams: true });
 
@@ -22,6 +23,7 @@ function mapMessage(row) {
 router.post('/chat', ah(async (req, res) => {
   const { bot } = authorizeBot(req, req.params.botId, { write: true });
   if (bot.status === 'archived') throw new ApiError(409, 'ARCHIVED', 'Hãy khôi phục chatbot khỏi lưu trữ trước khi kiểm thử.');
+  if (!contactWidgetAiAllowed(getDraftConfig(bot.id)?.appearance?.contactWidget)) throw new ApiError(409, 'CONTACT_ONLY_MODE', 'Chatbot đang ở chế độ Contact Only hoặc chưa bật kênh AI Chatbot. Playground không gọi nhà cung cấp AI.');
   const question = String(req.body?.message || '').trim().replace(/\0/g, '');
   if (question.length < 2 || question.length > 1000) throw new ApiError(400, 'INVALID_MESSAGE', 'Câu hỏi phải từ 2 đến 1000 ký tự.');
   let conversationId = req.body?.conversationId ? String(req.body.conversationId) : null;
