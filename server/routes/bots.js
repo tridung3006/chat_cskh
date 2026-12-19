@@ -16,6 +16,7 @@ import {
 import { getPublishedConfig } from '../bot-service.js';
 import { resolveProviderForConfig, callProvider, ProviderError } from '../providers.js';
 import { sanitizeErrorMessage } from '../security.js';
+import { processLogoImage } from '../image-processor.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -179,6 +180,25 @@ router.post('/:id/test-ai', ah(async (req, res) => {
       ok: false, latencyMs: Date.now() - started, model: cfg?.ai?.model || '',
       error: { code: error?.code || 'AI_ERROR', message: sanitizeErrorMessage(error?.message || 'Không kết nối được nhà cung cấp AI.', 400) }
     });
+  }
+}));
+
+router.post('/:id/assets/process', express.raw({ type: 'application/octet-stream', limit: '3mb' }), ah(async (req, res) => {
+  const { bot } = access(req, true);
+  const kind = ['contact-launcher', 'contact-channel', 'logo', 'avatar', 'launcher'].includes(String(req.query.kind)) ? String(req.query.kind) : 'contact-channel';
+  const mime = String(req.headers['x-file-type'] || '').toLowerCase().split(';')[0];
+  try {
+    const processed = await processLogoImage(req.body, mime);
+    const assetId = newId();
+    const fileName = `${assetId}.${processed.ext}`;
+    const dir = path.join(config.dataDir, 'uploads', bot.id);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, fileName), processed.buffer, { mode: 0o600 });
+    db.prepare('INSERT INTO bot_assets(id, bot_id, kind, mime, file_name, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(assetId, bot.id, kind, processed.mime, fileName, nowIso());
+    audit({ userId: req.user.id, botId: bot.id, action: 'asset.process', entityType: 'bot_asset', entityId: assetId, details: { kind, sourceMime: mime, width: processed.width, height: processed.height } });
+    res.status(201).json({ assetId, url: `/api/public/assets/${bot.widget_id}/${assetId}`, mime: processed.mime, width: processed.width, height: processed.height, analysis: processed.analysis, kind });
+  } catch (error) {
+    throw new ApiError(400, 'INVALID_IMAGE', sanitizeErrorMessage(error?.message || 'Không xử lý được ảnh.', 300));
   }
 }));
 

@@ -4,9 +4,12 @@ import { recoverInterruptedJobs } from './knowledge.js';
 import { purgeExpiredConversations } from './retention.js';
 import { cleanupRateLimits } from './security.js';
 import { runLegacyMigrationIfNeeded } from './legacy-migrate.js';
+import { migrateContactWidgetConfigs } from './contact-widget-migration.js';
 
 recoverInterruptedJobs();
 cleanupRateLimits();
+try { migrateContactWidgetConfigs({ quiet: false }); }
+catch (error) { console.error(JSON.stringify({ event: 'contact_widget_migration_failed', message: error.message })); }
 
 if (config.autoMigrateLegacy) {
   try {

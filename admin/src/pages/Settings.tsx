@@ -131,7 +131,16 @@ export function Settings() {
     <>
       <PageHeader title="Cài đặt" description="Cấu hình nhà cung cấp AI, chi phí ước tính, không gian làm việc và tài khoản quản trị." />
       <div className="settings-layout">
-        <aside className="panel panel-pad-sm" style={{ position: 'sticky', top: 68 }}><nav className="subnav" aria-label="Nhóm cài đặt">{navItems.map(item => <button key={item.value} type="button" className={cx(section === item.value && 'active')} onClick={() => changeSection(item.value)}><item.icon size={15} strokeWidth={1.75} aria-hidden /><span>{item.label}<span className="tiny muted-2" style={{ display: 'block', fontWeight: 400 }}>{item.desc}</span></span></button>)}</nav></aside>
+        <aside className="panel settings-nav-panel">
+          <nav className="settings-nav" aria-label="Nhóm cài đặt">
+            {navItems.map(item => (
+              <button key={item.value} type="button" className={cx('settings-nav-item', section === item.value && 'active')} onClick={() => changeSection(item.value)} aria-current={section === item.value ? 'page' : undefined}>
+                <span className="settings-nav-icon"><item.icon size={17} strokeWidth={1.75} aria-hidden /></span>
+                <span className="settings-nav-text"><span className="settings-nav-title">{item.label}</span><span className="settings-nav-desc">{item.desc}</span></span>
+              </button>
+            ))}
+          </nav>
+        </aside>
         <div className="settings-content">
           {section === 'providers' && (
             <div className="stack">

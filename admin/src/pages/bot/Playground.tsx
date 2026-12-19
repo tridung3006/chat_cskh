@@ -36,7 +36,9 @@ export function Playground() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const storageKey = `cs_playground_${bot.id}`;
   const selected = useMemo(() => messages.find(message => message.id === selectedId && message.role === 'assistant') || null, [messages, selectedId]);
-  const canUse = bot.accessLevel === 'editor' && bot.status !== 'archived';
+  const contactWidget = bot.draftConfig.appearance.contactWidget;
+  const aiDisabled = contactWidget.mode === 'contact_only' || (contactWidget.mode === 'multi_channel' && !contactWidget.channels.some(channel => channel.enabled && channel.action.type === 'ai_chat'));
+  const canUse = bot.accessLevel === 'editor' && bot.status !== 'archived' && !aiDisabled;
 
   useEffect(() => {
     let cancelled = false;
@@ -121,7 +123,7 @@ export function Playground() {
         <div><h2 className="page-title" style={{ fontSize: 20 }}>Playground</h2><p className="page-desc">Chat thử với bản nháp đã lưu của {bot.name}. Câu hỏi thử không xuất hiện trong Hội thoại hay báo cáo của khách.</p></div>
         <div className="page-actions"><Badge tone="info" dot>Đang thử bản nháp{bot.publishedVersion ? ` · bản publish v${bot.publishedVersion}` : ''}</Badge></div>
       </div>
-      {!canUse && <div className="notice warning" style={{ marginBottom: 14 }}><AlertCircle size={15} aria-hidden /><span>{bot.status === 'archived' ? 'Chatbot đang lưu trữ. Hãy khôi phục trong Thiết lập để kiểm thử.' : 'Bạn chỉ có quyền xem chatbot này, không thể gửi câu hỏi trong Playground.'}</span></div>}
+      {!canUse && <div className="notice warning" style={{ marginBottom: 14 }}><AlertCircle size={15} aria-hidden /><span>{bot.status === 'archived' ? 'Chatbot đang lưu trữ. Hãy khôi phục trong Thiết lập để kiểm thử.' : aiDisabled ? 'Chatbot đang ở chế độ Contact Only hoặc chưa bật kênh AI Chatbot. Playground không gọi nhà cung cấp AI; hãy dùng tab Contact Widget để quản lý kênh liên hệ.' : 'Bạn chỉ có quyền xem chatbot này, không thể gửi câu hỏi trong Playground.'}</span></div>}
       {bot.knowledge.chunkCount === 0 && <div className="notice warning" style={{ marginBottom: 14 }}><Database size={15} aria-hidden /><span>Knowledge Base chưa có chỉ mục. Chatbot sẽ trả lời bằng câu dự phòng và không gọi AI. Hãy thêm nguồn và lập chỉ mục trước để kiểm thử RAG.</span></div>}
       <div className="playground-layout">
         <section className="panel chat-panel">

@@ -17,7 +17,7 @@ Tài liệu này mô tả kiểm soát đang có trong code, cách kiểm tra v�
 
 - API key provider lưu `ai_providers.api_key_enc`; key riêng chatbot lưu `bot_ai_keys.encrypted_key`. Mã hóa AES-256-GCM với khóa dẫn xuất scrypt từ `ENCRYPTION_KEY`; IV ngẫu nhiên 12 byte; DB chỉ có ciphertext.
 - API trả về `hasKey`, `keyLast4`/`last4` (metadata), **không trả key đầy đủ**. System Prompt/instructions không có trong public config. `GET /api/bots/:id` trả draft config cho admin có quyền, không chứa key; `ai.keyId` là ID nội bộ.
-- Widget public chỉ nhận title/theme/colors/contact/welcome/quick replies/display rules/asset URL. Không nhận instructions, provider/model, API key, domains, lịch sử hay usage.
+- Widget public chỉ nhận title/theme/colors/`contactWidget` đã resolve/welcome/quick replies/display rules/asset URL. Không nhận instructions, provider/model, API key, domains, lịch sử hay usage. URL đích của kênh (`action.url`) được normalize/allowlist ở backend: http(s), `tel:`, `mailto:` hoặc deep link trong allowlist; `javascript:`/`data:`/URL có userinfo bị từ chối. Nội dung admin nhập cho label/name được đưa vào DOM bằng `textContent`; chỉ cấu hình màu/số/allowlist mới đi vào CSS variables.
 - Log request lỗi chỉ ghi method, path, status, mã lỗi, message đã lọc; không log body, Authorization, cookie, prompt, câu hỏi. Lỗi provider được `sanitizeErrorMessage` che Bearer/sk-/AIza/sk-ant patterns.
 - Không đưa bí mật vận hành (key, token) vào Knowledge Base/FAQ; nội dung KB được gửi cho provider AI khi trả lời.
 
@@ -33,7 +33,7 @@ Tài liệu này mô tả kiểm soát đang có trong code, cách kiểm tra v�
 - Mọi request `/api/public/widget/:widgetId/*` đi qua gate backend: tìm bot, lấy Origin/Referer, yêu cầu origin nằm trong `bot_domains` của đúng bot, bot `active` và có bản publish. Thiếu Origin bị từ chối.
 - CORS chỉ set `Access-Control-Allow-Origin` cho origin hợp lệ. Không dùng CORS làm lớp xác thực duy nhất. Origin giả mạo từ curl không mở quyền đọc hội thoại; chỉ có thể trò chuyện công khai trong giới hạn rate/budget như một khách.
 - Domain HTTPS bắt buộc; HTTP localhost chỉ khi bật `ALLOW_LOCAL_URLS=true` ở dev/test. Domain không khớp subdomain; phải thêm riêng.
-- Cấu hình asset/font public (ảnh thương hiệu, font Inter) không nhạy cảm, phục vụ qua URL riêng; không chứa key.
+- Cấu hình asset/font public (ảnh thương hiệu, logo kênh, font Inter) không nhạy cảm, phục vụ qua URL riêng `/api/public/assets/<widgetId>/<assetId>`; backend đối chiếu asset thuộc đúng bot nên không đọc chéo bằng cách đoán assetId/widgetId. Không chứa key.
 
 ## 5. Rate limit, ngân sách
 
@@ -47,7 +47,8 @@ Tài liệu này mô tả kiểm soát đang có trong code, cách kiểm tra v�
 - URL crawl/URL cụ thể/sitemap/provider: kiểm tra protocol, credentials, cổng; DNS lookup; chặn IP loopback/private/link-local/CGNAT/multicast và IPv4-mapped IPv6 nếu không phải localhost được phép rõ ràng. DNS record được pin khi request; chặn redirect khác origin/không an toàn; giới hạn số redirect, thời gian, kích thước body.
 - Crawler chỉ theo link cùng origin của URL bắt đầu; tôn trọng robots.txt; bỏ file ảnh/pdf/js/css…; giới hạn trang/độ sâu; không crawl trang cần đăng nhập.
 - Upload: đuôi file cho phép; giới hạn kích thước `UPLOAD_MAX_BYTES`; kiểm tra chữ ký PDF/ZIP/text; đọc PDF/DOCX/XLSX trong worker thread riêng giới hạn RAM, timeout 20 giây; không lưu file gốc, chỉ lưu văn bản trích xuất. Các parser (`pdf-parse`, `mammoth`, `read-excel-file`) vẫn là bề mặt tấn công của dependency → cập nhật thường xuyên, chạy container không root; với nguồn không tin cậy, cân nhắc giới hạn tính năng upload.
-- Ảnh upload: PNG/JPEG/WebP/GIF, kiểm tra magic bytes, ≤2 MB; lưu sau khi xác thực.
+- Ảnh upload thương hiệu: PNG/JPEG/WebP/GIF, kiểm tra magic bytes, ≤2 MB; lưu sau khi xác thực. Logo Contact Widget dùng endpoint riêng `POST /api/bots/:id/assets/process`: chỉ PNG/JPEG/WebP/SVG ≤2 MB; raster kiểm tra MIME + magic bytes, giới hạn input pixels/kích thước cạnh, resize tối đa 256 px. SVG bị từ chối DOCTYPE/ENTITY và sanitize theo allowlist thẻ/thuộc tính (loại script, foreignObject, event handler, style, href/URL ngoài), sau đó **luôn rasterize thành PNG**; không phục vụ SVG gốc. Tệp PNG xử lý được ghi vào `uploads/<botId>` và đăng ký `bot_assets`; nhân bản bot copy file và remap id.
+- Analytics Contact Widget chỉ lưu sự kiện ẩn danh (visitor ID ngẫu nhiên, loại sự kiện, channelId/nhãn/action type/device, URL trang) trong `analytics_events`; không lưu nội dung tin nhắn ngoài nền tảng, không xác nhận gửi thành công. Contact Only không gọi LLM/API key; backend chặn cả public `/chat` và Playground trước khi kiểm tra provider.
 - Provider custom: chỉ admin/owner cấu hình; base URL HTTPS (localhost khi `ALLOW_LOCAL_URLS`), `redirect:'error'` để không chuyển Authorization header sang host khác.
 
 ## 7. XSS & Markdown

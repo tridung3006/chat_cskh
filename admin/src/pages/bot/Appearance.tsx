@@ -1,23 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, ArrowDown, ArrowUp, CheckCircle2, ExternalLink, Image as ImageIcon, Link2, Monitor, Palette, Plus, Save, Send, Smartphone, Trash2, Upload, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Image as ImageIcon, Link2, Monitor, Palette, Plus, Save, Send, Smartphone, Upload, X } from 'lucide-react';
 import { api, apiUpload } from '../../api';
 import { useDocumentTitle } from '../../hooks';
-import type { BotConfig, BotDetail, ContactChannel } from '../../types';
-import { cx, formatDate, uid } from '../../utils';
+import type { BotConfig, BotDetail } from '../../types';
+import { cx, formatDate } from '../../utils';
 import { Button, Field, IconButton, Segmented, Switch, useToast, UnsavedDialog, useUnsavedChanges } from '../../ui';
 import { useBot } from '../../components/BotLayout';
-import { ChatPreview } from '../../components/ChatPreview';
+import { ContactWidgetPreview } from '../../components/ContactWidgetPreview';
+import { ContactWidgetBuilder } from '../../components/ContactWidgetBuilder';
 
-type Tab = 'branding' | 'window' | 'channels' | 'rules';
+type Tab = 'branding' | 'window' | 'contact' | 'rules';
 const tabs: { value: Tab; label: string; icon: any }[] = [
   { value: 'branding', label: 'Branding', icon: Palette },
   { value: 'window', label: 'Chat Window', icon: Monitor },
-  { value: 'channels', label: 'Kênh liên hệ', icon: Link2 },
+  { value: 'contact', label: 'Contact Widget', icon: Link2 },
   { value: 'rules', label: 'Display Rules', icon: Smartphone }
 ];
-const channelTypes = [{ value: 'zalo', label: 'Zalo' }, { value: 'messenger', label: 'Facebook Messenger' }, { value: 'whatsapp', label: 'WhatsApp' }, { value: 'hotline', label: 'Hotline' }, { value: 'email', label: 'Email' }, { value: 'custom', label: 'Custom URL' }];
-const iconOptions = ['zalo', 'messenger', 'whatsapp', 'hotline', 'email', 'custom', 'chat', 'message-circle', 'phone', 'mail', 'link', 'headset'];
-const channelDefaults: Record<string, { label: string; icon: string }> = { zalo: { label: 'Zalo', icon: 'zalo' }, messenger: { label: 'Messenger', icon: 'messenger' }, whatsapp: { label: 'WhatsApp', icon: 'whatsapp' }, hotline: { label: 'Hotline', icon: 'hotline' }, email: { label: 'Email', icon: 'email' }, custom: { label: 'Liên kết', icon: 'link' } };
 
 export function Appearance() {
   const { bot, setBot } = useBot();
@@ -25,15 +23,16 @@ export function Appearance() {
   const toast = useToast();
   const [draft, setDraft] = useState<BotConfig>(() => structuredClone(bot.draftConfig));
   const [savedString, setSavedString] = useState(() => JSON.stringify(bot.draftConfig));
-  const [tab, setTab] = useState<Tab>('branding');
+  const [tab, setTab] = useState<Tab>('contact');
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [uploading, setUploading] = useState<string | null>(null);
+  const [uploadAnalysis, setUploadAnalysis] = useState<Record<string, any>>({});
   const fileInputs = useRef<Record<string, HTMLInputElement | null>>({});
   const dirty = JSON.stringify(draft) !== savedString;
   const blocker = useUnsavedChanges(dirty);
-  useEffect(() => { setDraft(structuredClone(bot.draftConfig)); setSavedString(JSON.stringify(bot.draftConfig)); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [bot.id]);
+  useEffect(() => { setDraft(structuredClone(bot.draftConfig)); setSavedString(JSON.stringify(bot.draftConfig)); setUploadAnalysis({}); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [bot.id]);
   const a = draft.appearance;
   const assetUrls = useMemo(() => ({ logo: a.assets.logo ? `/api/public/assets/${bot.widgetId}/${a.assets.logo}` : '', avatar: a.assets.avatar ? `/api/public/assets/${bot.widgetId}/${a.assets.avatar}` : '', launcher: a.assets.launcher ? `/api/public/assets/${bot.widgetId}/${a.assets.launcher}` : '' }), [a.assets, bot.widgetId]);
   const updateAppearance = (patch: Partial<BotConfig['appearance']>) => setDraft(prev => ({ ...prev, appearance: { ...prev.appearance, ...patch } }));
@@ -41,18 +40,10 @@ export function Appearance() {
   const updateConversation = (patch: Partial<BotConfig['conversation']>) => setDraft(prev => ({ ...prev, conversation: { ...prev.conversation, ...patch } }));
   const setTheme = (theme: 'light' | 'dark') => updateAppearance(theme === 'dark' ? { theme, backgroundColor: '#17191d', textColor: '#f3f5f8' } : { theme, backgroundColor: '#ffffff', textColor: '#17191d' });
   const setColor = (key: 'primaryColor' | 'backgroundColor' | 'textColor', value: string) => updateAppearance({ [key]: value.toLowerCase() } as any);
-  const setChannel = (index: number, patch: Partial<ContactChannel>) => updateAppearance({ contactChannels: a.contactChannels.map((channel, i) => i === index ? { ...channel, ...patch } : channel) });
-  const addChannel = () => { if (a.contactChannels.length >= 10) return toast.info('Tối đa 10 kênh liên hệ.'); updateAppearance({ contactChannels: [...a.contactChannels, { id: uid(), type: 'custom', label: 'Liên kết mới', href: '', enabled: true, icon: 'link' }] }); };
-  const removeChannel = (index: number) => updateAppearance({ contactChannels: a.contactChannels.filter((_, i) => i !== index) });
-  const moveChannel = (index: number, direction: number) => { const target = index + direction; if (target < 0 || target >= a.contactChannels.length) return; const next = [...a.contactChannels]; [next[index], next[target]] = [next[target], next[index]]; updateAppearance({ contactChannels: next }); };
-  const onChannelType = (index: number, type: ContactChannel['type']) => { const channel = a.contactChannels[index]; const oldDefault = channelDefaults[channel.type]; const next = channelDefaults[type]; setChannel(index, { type, icon: next.icon, label: !channel.label || channel.label === oldDefault?.label ? next.label : channel.label }); };
   const validate = (): string | null => {
     if (!/^#[0-9a-f]{6}$/i.test(a.primaryColor) || !/^#[0-9a-f]{6}$/i.test(a.backgroundColor) || !/^#[0-9a-f]{6}$/i.test(a.textColor)) return 'Màu sắc phải ở định dạng HEX 6 ký tự, ví dụ #1f4ed8.';
     if (!a.title.trim()) return 'Tên hiển thị trên widget không được để trống.';
     if (!a.displayRules.devices.length) return 'Cần chọn ít nhất một loại thiết bị hiển thị (desktop hoặc mobile).';
-    for (const [index, channel] of a.contactChannels.entries()) {
-      if (channel.enabled && channel.label.trim() && !channel.href.trim()) return `Kênh “${channel.label}” đang bật nhưng chưa có giá trị liên hệ.`;
-    }
     return null;
   };
   const saveDraft = async (): Promise<boolean> => {
@@ -73,7 +64,7 @@ export function Appearance() {
     catch (error) { toast.error(error instanceof Error ? error.message : 'Không thể publish giao diện.'); }
     finally { setPublishing(false); }
   };
-  const handleUpload = async (kind: 'logo' | 'avatar' | 'launcher', file: File | undefined) => {
+  const handleUpload = async (kind: 'logo' | 'avatar', file: File | undefined) => {
     if (!file) return;
     if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) { toast.error('Chỉ chấp nhận PNG, JPEG, WebP hoặc GIF.'); return; }
     if (file.size > 2 * 1024 * 1024) { toast.error('Ảnh tối đa 2 MB.'); return; }
@@ -84,7 +75,7 @@ export function Appearance() {
   };
   const setDevices = (value: string, checked: boolean) => updateRules({ devices: checked ? [...new Set([...a.displayRules.devices, value])] : a.displayRules.devices.filter(item => item !== value) });
   const updateUrlLine = (index: number, value: string) => updateRules({ urls: a.displayRules.urls.map((item, i) => i === index ? value : item) });
-  const hasCustomIcon = a.contactChannels.some(channel => channel.iconUrl);
+  const mode = a.contactWidget?.mode || 'multi_channel';
 
   return (
     <>
@@ -95,11 +86,13 @@ export function Appearance() {
       <div className="split-view">
         <section className="panel" style={{ overflow: 'hidden' }}>
           <div className="panel-pad-sm" style={{ borderBottom: '1px solid var(--border)', background: 'var(--panel-muted)' }}>
-            <div className="subnav">
-              {tabs.map(item => <button key={item.value} type="button" className={cx(tab === item.value && 'active')} onClick={() => setTab(item.value)}><item.icon size={15} strokeWidth={1.75} aria-hidden />{item.label}<span className="subnav-count">{item.value === 'channels' ? a.contactChannels.length : item.value === 'rules' ? a.displayRules.devices.length : ''}</span></button>)}
+            <div className="subnav appearance-tabs" role="tablist" aria-label="Nhóm giao diện">
+              {tabs.map(item => <button key={item.value} type="button" role="tab" aria-selected={tab === item.value} className={cx(tab === item.value && 'active')} onClick={() => setTab(item.value)}><item.icon size={15} strokeWidth={1.75} aria-hidden />{item.label}<span className="subnav-count">{item.value === 'contact' ? a.contactWidget.channels.length : item.value === 'rules' ? a.displayRules.devices.length : ''}</span></button>)}
             </div>
           </div>
-          <div className="panel-pad">
+          {tab === 'contact' ? (
+            <ContactWidgetBuilder value={a.contactWidget} onChange={contactWidget => updateAppearance({ contactWidget })} bot={bot} appearanceTitle={a.title} uploadAnalysis={uploadAnalysis} setUploadAnalysis={setUploadAnalysis} />
+          ) : <div className="panel-pad">
             {tab === 'branding' && <div className="stack">
               <div><h3 className="section-title">Thương hiệu</h3><p className="section-desc">Tên, ảnh và màu sắc xuất hiện trong cửa sổ chat.</p></div>
               <div className="form-grid">
@@ -107,9 +100,9 @@ export function Appearance() {
                 <Field label="Subtitle" className="span-2" htmlFor="app-subtitle" hint="Một dòng mô tả ngắn bên dưới tên, ví dụ “Hỗ trợ trực tuyến”."><input id="app-subtitle" className="input" value={a.subtitle} maxLength={120} onChange={event => updateAppearance({ subtitle: event.target.value })} /></Field>
               </div>
               <div>
-                <div className="label">Hình ảnh</div>
+                <div className="label">Hình ảnh cửa sổ chat</div>
                 <div className="stack sm">
-                  {([['avatar', 'Avatar AI', 'Hiển thị cạnh tên trong header chat'], ['logo', 'Logo thương hiệu', 'Dùng thay avatar khi chưa có ảnh AI'], ['launcher', 'Icon nút mở chat', 'Hiển thị trên nút nổi ở góc màn hình']] as [keyof typeof a.assets, string, string][]).map(([kind, label, hint]) => {
+                  {([['avatar', 'Avatar AI', 'Hiển thị cạnh tên trong header chat'], ['logo', 'Logo thương hiệu', 'Dùng thay avatar khi chưa có ảnh AI']] as ['avatar' | 'logo', string, string][]).map(([kind, label, hint]) => {
                     const url = assetUrls[kind]; const isUploading = uploading === kind;
                     return <div key={kind} className="panel panel-pad-sm" style={{ display: 'flex', alignItems: 'center', gap: 11, background: '#fafbfc' }}>
                       <div style={{ width: 42, height: 42, borderRadius: kind === 'avatar' ? '50%' : 7, border: '1px solid var(--border)', background: '#fff', overflow: 'hidden', display: 'grid', placeItems: 'center', flexShrink: 0 }}>{url ? <img src={url} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <ImageIcon size={17} className="muted" aria-hidden />}</div>
@@ -120,10 +113,10 @@ export function Appearance() {
                     </div>;
                   })}
                 </div>
-                <div className="hint">PNG, JPEG, WebP hoặc GIF, tối đa 2 MB. Ảnh được phục vụ qua URL riêng của chatbot; nên dùng ảnh vuông, nền trong suốt.</div>
+                <div className="hint">PNG, JPEG, WebP hoặc GIF, tối đa 2 MB. Logo/icon của nút liên hệ nổi được cấu hình riêng trong tab <strong>Contact Widget</strong>.</div>
               </div>
               <hr className="divider" />
-              <div><h3 className="section-title">Màu sắc & typography</h3><p className="section-desc">Dùng một màu nhấn chính; các màu còn lại nên giữ trung tính để dễ đọc.</p></div>
+              <div><h3 className="section-title">Màu sắc &amp; typography</h3><p className="section-desc">Dùng một màu nhấn chính; các màu còn lại nên giữ trung tính để dễ đọc.</p></div>
               <div className="form-grid">
                 {([['primaryColor', 'Màu chính'], ['backgroundColor', 'Màu nền'], ['textColor', 'Màu chữ']] as const).map(([key, label]) => (
                   <Field key={key} label={label} htmlFor={`color-${key}`}><div className="input-affix"><input type="color" value={/^#[0-9a-f]{6}$/i.test(a[key]) ? a[key] : '#000000'} onChange={event => setColor(key, event.target.value)} aria-label={`Chọn ${label.toLowerCase()}`} /><input id={`color-${key}`} value={a[key]} maxLength={7} onChange={event => setColor(key, event.target.value)} spellCheck={false} /></div></Field>
@@ -133,34 +126,16 @@ export function Appearance() {
               </div>
             </div>}
             {tab === 'window' && <div className="stack">
-              <div><h3 className="section-title">Cửa sổ chat</h3><p className="section-desc">Kích thước, vị trí, nội dung chào và chế độ sáng/tối của widget.</p></div>
+              <div><h3 className="section-title">Cửa sổ chat</h3><p className="section-desc">Kích thước, nội dung chào và chế độ sáng/tối của cửa sổ chat AI. Vị trí nút nổi được chỉnh trong Contact Widget.</p></div>
               <div><div className="label">Chế độ giao diện</div><Segmented value={a.theme} options={[{ value: 'light', label: 'Light mode' }, { value: 'dark', label: 'Dark mode' }]} onChange={value => setTheme(value)} /><div className="hint">Đổi chế độ sẽ đặt lại màu nền và màu chữ về bộ màu tương ứng; bạn có thể chỉnh lại trong Branding.</div></div>
               <Field label="Lời chào" htmlFor="app-welcome" hint="Cũng có thể chỉnh trong Cấu hình AI → Conversation Settings. Lời chào hiển thị khi khách mở cửa sổ chat."><textarea id="app-welcome" className="textarea" value={draft.conversation.welcomeMessage} maxLength={500} onChange={event => updateConversation({ welcomeMessage: event.target.value })} /></Field>
               <div className="form-grid">
                 <Field label="Chiều rộng (px)" htmlFor="app-width" hint="320–460 px trên desktop."><input id="app-width" className="input" type="number" min={320} max={460} value={a.width} onChange={event => updateAppearance({ width: Number(event.target.value) })} /></Field>
                 <Field label="Chiều cao (px)" htmlFor="app-height" hint="460–760 px trên desktop."><input id="app-height" className="input" type="number" min={460} max={760} value={a.height} onChange={event => updateAppearance({ height: Number(event.target.value) })} /></Field>
-                <Field label="Vị trí" className="span-2"><Segmented value={a.position} options={[{ value: 'right', label: 'Bottom right' }, { value: 'left', label: 'Bottom left' }]} onChange={value => updateAppearance({ position: value as 'left' | 'right' })} /></Field>
-                <Field label="Khoảng cách cạnh ngang (px)" htmlFor="app-offsetx"><input id="app-offsetx" className="input" type="number" min={8} max={60} value={a.offsetX} onChange={event => updateAppearance({ offsetX: Number(event.target.value) })} /></Field>
-                <Field label="Khoảng cách cạnh dưới (px)" htmlFor="app-offsety"><input id="app-offsety" className="input" type="number" min={8} max={60} value={a.offsetY} onChange={event => updateAppearance({ offsetY: Number(event.target.value) })} /></Field>
                 <Field label="Placeholder ô nhập" className="span-2" htmlFor="app-placeholder"><input id="app-placeholder" className="input" value={a.placeholder} maxLength={100} onChange={event => updateAppearance({ placeholder: event.target.value })} placeholder="Nhập tin nhắn..." /></Field>
               </div>
               <Switch checked={a.showBranding} onChange={value => updateAppearance({ showBranding: value })} label="Hiển thị dòng thương hiệu nền tảng dưới widget" />
-            </div>}
-            {tab === 'channels' && <div className="stack">
-              <div className="row between top"><div><h3 className="section-title">Kênh liên hệ</h3><p className="section-desc">Khách có thể chuyển sang kênh hỗ trợ của bạn. Kênh tắt hoặc thiếu liên kết sẽ không hiển thị.</p></div><Button variant="secondary" size="sm" icon={Plus} onClick={addChannel} disabled={a.contactChannels.length >= 10}>Thêm kênh</Button></div>
-              {a.contactChannels.length === 0 ? <div className="notice"><Link2 size={15} aria-hidden /><span>Chưa có kênh liên hệ. Thêm Zalo, Messenger, WhatsApp, hotline, email hoặc URL tùy chỉnh để khách có thể gặp nhân viên khi cần.</span></div> : a.contactChannels.map((channel, index) => (
-                <div key={channel.id} className="panel panel-pad-sm" style={{ background: '#fafbfc' }}>
-                  <div className="row between" style={{ marginBottom: 9 }}><span className="row strong small"><span className="step-num">{index + 1}</span>{channel.label || 'Kênh chưa đặt tên'}</span><div className="row" style={{ gap: 2 }}><Switch checked={channel.enabled} onChange={value => setChannel(index, { enabled: value })} label={`Bật kênh ${channel.label || index + 1}`} /><IconButton icon={ArrowUp} label="Di chuyển lên" disabled={index === 0} onClick={() => moveChannel(index, -1)} size="sm" /><IconButton icon={ArrowDown} label="Di chuyển xuống" disabled={index === a.contactChannels.length - 1} onClick={() => moveChannel(index, 1)} size="sm" /><IconButton icon={Trash2} label="Xóa kênh" onClick={() => removeChannel(index)} size="sm" /></div></div>
-                  <div className="form-grid">
-                    <Field label="Loại kênh"><select className="select sm" value={channel.type} onChange={event => onChannelType(index, event.target.value as ContactChannel['type'])}>{channelTypes.map(type => <option key={type.value} value={type.value}>{type.label}</option>)}</select></Field>
-                    <Field label="Icon"><select className="select sm" value={channel.icon} onChange={event => setChannel(index, { icon: event.target.value, iconUrl: '' })}>{iconOptions.map(icon => <option key={icon} value={icon}>{icon}{channel.iconUrl && icon === channel.icon ? ' (icon tùy chỉnh từ bản cũ)' : ''}</option>)}</select></Field>
-                    <Field label="Nhãn hiển thị"><input className="input sm" value={channel.label} maxLength={60} onChange={event => setChannel(index, { label: event.target.value })} placeholder="Ví dụ: Hotline" /></Field>
-                    <Field label="Liên kết / giá trị" hint={channel.type === 'hotline' ? 'Số điện thoại, ví dụ 0901 234 567.' : channel.type === 'email' ? 'Địa chỉ email, ví dụ hotro@example.com.' : 'URL HTTPS đầy đủ.'}><input className="input sm" value={channel.href} onChange={event => setChannel(index, { href: event.target.value })} placeholder={channel.type === 'hotline' ? '0901 234 567' : channel.type === 'email' ? 'hotro@example.com' : channel.type === 'zalo' ? 'https://zalo.me/...' : 'https://...'} /></Field>
-                  </div>
-                </div>
-              ))}
-              {hasCustomIcon && <div className="hint">Một số kênh đang dùng icon ảnh tùy chỉnh được di chuyển từ phiên bản cũ. Chọn icon khác trong danh sách nếu muốn thay bằng icon hệ thống.</div>}
-              <div className="notice info"><ExternalLink size={15} aria-hidden /><span>Lượt bấm kênh liên hệ được ghi nhận dạng sự kiện ẩn danh để hiển thị trong Analytics. Không lưu nội dung cuộc trò chuyện ngoài nền tảng.</span></div>
+              <div className="notice"><AlertCircle size={15} aria-hidden /><span>Vị trí của cả nút chính, danh sách kênh và cửa sổ chat được quản lý trong nhóm <strong>Contact Widget → Vị trí</strong>.</span></div>
             </div>}
             {tab === 'rules' && <div className="stack">
               <div><h3 className="section-title">Quy tắc hiển thị</h3><p className="section-desc">Quyết định widget xuất hiện ở đâu và khi nào trên website. Quy tắc được thực thi ở phía client; domain vẫn được backend kiểm tra.</p></div>
@@ -170,23 +145,35 @@ export function Appearance() {
                 <div className="stack sm">{a.displayRules.urls.map((url, index) => <div className="row" key={index}><input className="input" value={url} onChange={event => updateUrlLine(index, event.target.value)} placeholder={index === 0 ? '/collections/*' : '/blog/*'} /><IconButton icon={X} label="Xóa URL" onClick={() => updateRules({ urls: a.displayRules.urls.filter((_, i) => i !== index) })} /></div>)}<div><Button variant="secondary" size="sm" icon={Plus} disabled={a.displayRules.urls.length >= 30} onClick={() => updateRules({ urls: [...a.displayRules.urls, ''] })}>Thêm mẫu URL</Button></div></div>
               </Field>}
               <div className="form-grid">
-                <Field label="Tự động mở sau (giây)" htmlFor="rules-autoopen" hint="0 = không tự mở. Tối đa 120 giây; widget vẫn có thể mở bằng nút nổi."><input id="rules-autoopen" className="input" type="number" min={0} max={120} value={a.displayRules.autoOpenSeconds} onChange={event => updateRules({ autoOpenSeconds: Number(event.target.value) })} /></Field>
+                <Field label="Tự động mở sau (giây)" htmlFor="rules-autoopen" hint="0 = không tự mở. Tối đa 120 giây; widget vẫn có thể mở bằng nút nổi. Ở chế độ nhiều kênh, widget mở danh sách kênh; ở AI Chat Only, widget mở cửa sổ chat."><input id="rules-autoopen" className="input" type="number" min={0} max={120} value={a.displayRules.autoOpenSeconds} onChange={event => updateRules({ autoOpenSeconds: Number(event.target.value) })} /></Field>
               </div>
               <div className="panel panel-pad-sm" style={{ background: '#fafbfc' }}>
                 <Switch checked={a.displayRules.onlyBusinessHours} onChange={value => updateRules({ onlyBusinessHours: value })} label="Chỉ hiển thị widget trong giờ làm việc" />
                 <div className="hint">{draft.conversation.businessHours.enabled ? `Đang dùng lịch ${draft.conversation.businessHours.start}–${draft.conversation.businessHours.end}, ${draft.conversation.businessHours.timezone}, các ngày ${draft.conversation.businessHours.days.length ? draft.conversation.businessHours.days.join(', ') : 'chưa chọn'}. Chỉnh sửa trong Cấu hình AI → Conversation Settings → Giờ làm việc.` : 'Giờ làm việc đang tắt trong Cấu hình AI → Conversation Settings. Tùy chọn này sẽ không có hiệu lực cho đến khi bật lịch làm việc.'}</div>
               </div>
             </div>}
-          </div>
+          </div>}
         </section>
         <aside className="preview-stage" aria-label="Live Preview">
           <div className="preview-toolbar"><span className="preview-toolbar-label"><span className="dot" style={{ background: '#1f8a62' }} />Live Preview</span><Segmented value={device} options={[{ value: 'desktop', label: 'Desktop', icon: Monitor }, { value: 'mobile', label: 'Mobile', icon: Smartphone }]} onChange={value => setDevice(value)} /></div>
           {!a.displayRules.devices.includes(device) && <div className="notice warning" style={{ margin: '10px 12px 0' }}><AlertCircle size={15} aria-hidden /><span>Widget đang được cấu hình ẩn trên thiết bị này theo Display Rules.</span></div>}
           {a.displayRules.urlMode === 'include' && <div className="notice" style={{ margin: '10px 12px 0' }}><AlertCircle size={15} aria-hidden /><span>Chỉ hiển thị trên {a.displayRules.urls.filter(Boolean).length} mẫu URL. Preview không xét URL hiện tại của trang quản trị.</span></div>}
-          <div className={cx('preview-canvas', device)}>
-            <ChatPreview config={draft} device={device} assetUrls={assetUrls} />
-          </div>
-          <div className="preview-stage-foot" style={{ padding: '9px 12px', borderTop: '1px solid var(--border)', background: '#f8f9fa', fontSize: 12, color: 'var(--muted)', display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}><span>Bản xem trước từ cấu hình đang chỉnh sửa</span><span>{a.width} × {a.height}px · {a.position === 'right' ? 'góc phải' : 'góc trái'}</span></div>
+          {device === 'desktop' ? (
+            <div className="preview-canvas desktop contact-preview-canvas">
+              <div className="preview-site-copy" aria-hidden><span className="preview-site-kicker">Website mẫu</span><div className="preview-site-line wide" /><div className="preview-site-line" /><div className="preview-site-line short" /></div>
+              <ContactWidgetPreview config={draft} device="desktop" widgetId={bot.widgetId} startOpen={tab !== 'contact'} />
+            </div>
+          ) : (
+            <div className="preview-canvas contact-preview-canvas mobile">
+              <div className="phone-frame contact-phone-frame">
+                <div className="phone-screen contact-phone-screen">
+                  <div className="contact-phone-site" aria-hidden><span className="contact-phone-brand" /><span className="contact-phone-line wide" /><span className="contact-phone-line" /></div>
+                  <div className="contact-phone-widget"><ContactWidgetPreview config={draft} device="mobile" widgetId={bot.widgetId} startOpen={tab !== 'contact'} /></div>
+                </div>
+              </div>
+            </div>
+          )}
+          <div className="preview-stage-foot"><span>Bản xem trước tương tác từ cấu hình đang chỉnh sửa</span><span>{mode === 'ai_chat' ? 'AI Chat Only' : mode === 'contact_only' ? 'Contact Only' : 'Multi-channel'} · {device === 'desktop' ? `${a.contactWidget.launcher.width}×${a.contactWidget.launcher.height}px · ${a.contactWidget.launcher.cornerDesktop === 'right' ? 'góc phải' : 'góc trái'}` : `${a.contactWidget.launcher.width}×${a.contactWidget.launcher.height}px · mobile`}</span></div>
         </aside>
       </div>
       <div className="save-bar" role="region" aria-label="Lưu thay đổi giao diện">

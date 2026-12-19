@@ -1,5 +1,9 @@
 import { config } from './config.js';
 import { newId } from './crypto.js';
+import {
+  buildDefaultContactWidget, buildContactWidgetFromAppearance, legacyChannelToContactChannel,
+  normalizeContactWidget, resolveContactWidget, channelDestination, deepClone
+} from '../shared/contact-widget.js';
 
 export const CHANNEL_TYPES = ['zalo', 'messenger', 'whatsapp', 'hotline', 'email', 'custom'];
 
@@ -15,7 +19,7 @@ export const DEFAULT_INSTRUCTIONS = {
 };
 
 export function defaultConfig(botName = 'Trợ lý tư vấn') {
-  return {
+  const cfg = {
     ai: {
       providerId: null,
       model: '',
@@ -67,6 +71,8 @@ export function defaultConfig(botName = 'Trợ lý tư vấn') {
       }
     }
   };
+  cfg.appearance.contactWidget = buildDefaultContactWidget({ title: cfg.appearance.title, primaryColor: cfg.appearance.primaryColor });
+  return cfg;
 }
 
 const text = (value, max, fallback = '') => typeof value === 'string' ? value.replace(/\0/g, '').trim().slice(0, max) : fallback;
@@ -229,13 +235,49 @@ export function normalizeBotConfig(input, current, { botName = 'Trợ lý tư v�
   };
   if (!appearance.title) appearance.title = botName || 'Trợ lý tư vấn';
   if (!appearance.placeholder) appearance.placeholder = 'Nhập tin nhắn...';
+  const hasWidgetInput = srcApp.contactWidget && typeof srcApp.contactWidget === 'object' && !Array.isArray(srcApp.contactWidget);
+  const cwBase = bApp.contactWidget || buildContactWidgetFromAppearance(bApp, { mode: 'ai_chat' });
+  let cwInput;
+  if (hasWidgetInput) {
+    cwInput = srcApp.contactWidget;
+  } else if (Object.hasOwn(srcApp, 'contactChannels')) {
+    // Tương thích ngược: các client/API cũ chỉ gửi appearance.contactChannels.
+    const aiChannels = (cwBase.channels || []).filter(channel => channel.action?.type === 'ai_chat');
+    cwInput = { ...cwBase, channels: [...aiChannels, ...appearance.contactChannels.map(legacyChannelToContactChannel)] };
+  } else {
+    cwInput = cwBase;
+  }
+  appearance.contactWidget = normalizeContactWidget(cwInput, cwBase, {
+    title: appearance.title, primaryColor: appearance.primaryColor, avatarAssetId: assets.avatar || assets.logo || null
+  });
 
   return { ai, instructions, conversation, appearance };
+}
+
+export function withContactWidget(configValue) {
+  if (!configValue || !configValue.appearance) return configValue;
+  if (!configValue.appearance.contactWidget) {
+    configValue.appearance.contactWidget = buildContactWidgetFromAppearance(configValue.appearance, { mode: 'ai_chat' });
+  }
+  return configValue;
+}
+
+export function resolvedContactWidgetForConfig(configValue, widgetId, assetBasePath = '/api/public/assets') {
+  const raw = configValue?.appearance?.contactWidget || buildContactWidgetFromAppearance(configValue?.appearance || {}, { mode: 'ai_chat' });
+  return resolveContactWidget(raw, { assetUrl: id => id ? `${assetBasePath}/${widgetId}/${id}` : '' });
 }
 
 export function publicWidgetConfig(configValue, bot, assetBasePath = '/api/public/assets') {
   const appearance = configValue.appearance;
   const assetUrl = id => id ? `${assetBasePath}/${bot.widgetId}/${id}` : '';
+  const contactWidget = resolvedContactWidgetForConfig(configValue, bot.widgetId, assetBasePath);
+  const legacyContactChannels = contactWidget.channels
+    .filter(channel => channel.enabled && channel.action.type !== 'ai_chat' && channelDestination(channel))
+    .map(channel => ({
+      id: channel.id,
+      type: ({ phone: 'hotline', email: 'email', messenger: 'messenger', zalo: 'zalo', whatsapp: 'whatsapp' })[channel.action.type] || 'custom',
+      label: channel.label, href: channelDestination(channel), icon: channel.icon.icon || 'link', iconUrl: channel.icon.url || ''
+    }));
   return {
     widgetId: bot.widgetId,
     version: bot.publishedVersion || 0,
@@ -259,7 +301,8 @@ export function publicWidgetConfig(configValue, bot, assetBasePath = '/api/publi
       avatar: assetUrl(appearance.assets?.avatar),
       launcher: assetUrl(appearance.assets?.launcher)
     },
-    contactChannels: appearance.contactChannels.filter(c => c.enabled && c.href).map(({ id, type, label, href, icon, iconUrl }) => ({ id, type, label, href, icon, iconUrl: iconUrl || '' })),
+    contactChannels: legacyContactChannels,
+    contactWidget,
     displayRules: appearance.displayRules,
     welcomeMessage: configValue.conversation.welcomeMessage,
     suggestedQuestions: configValue.conversation.suggestedQuestions,

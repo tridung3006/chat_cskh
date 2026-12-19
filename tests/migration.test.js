@@ -50,11 +50,12 @@ test('migration phiên bản cũ sang chatbot đầu tiên giữ prompt, key, ki
     welcomeMessage: 'Chào bạn từ phiên bản cũ', commands: [{ label: 'Nhắn Zalo', url: 'https://zalo.me/legacy' }],
     zaloUrl: 'https://zalo.me/legacy', messengerUrl: 'https://m.me/legacy', contactVisibility: { zalo: true, messenger: false, assistant: true },
     knowledgeFiles: [{ name: 'faq.txt', text: 'LEGACY-FILE-555 Đổi trả trong 7 ngày nếu còn hóa đơn.' }],
-    iconVersion: 1, iconMime: 'image/png', contactIcons: { zalo: { version: 1, mime: 'image/png' } }
+    iconVersion: 1, iconMime: 'image/png', contactIcons: { zalo: { version: 1, mime: 'image/png' }, launcher: { version: 1, mime: 'image/png' } }
   };
   await fs.writeFile(path.join(dataDir, 'settings.enc'), JSON.stringify(legacyEncrypt(legacy, legacyAdminToken)));
   await fs.writeFile(path.join(dataDir, 'bot-icon.bin'), Buffer.from([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4]));
   await fs.writeFile(path.join(dataDir, 'contact-icon-zalo.bin'), Buffer.from([0x89, 0x50, 0x4E, 0x47, 5, 6, 7, 8]));
+  await fs.writeFile(path.join(dataDir, 'contact-icon-launcher.bin'), Buffer.from([0x89, 0x50, 0x4E, 0x47, 9, 10, 11, 12]));
   const oldChunks = [
     { id: `${websiteUrl}#0`, url: websiteUrl, title: 'Trang chủ Legacy', text: 'LEGACY-CRAWL-777 Thông tin website cũ được giữ nguyên.' },
     { id: `extra:${extraUrl}#0`, url: extraUrl, title: 'Chính sách vận chuyển cũ', text: 'LEGACY-EXTRA-888 Giao hàng toàn quốc trong 2 ngày.' },
@@ -86,6 +87,13 @@ test('migration phiên bản cũ sang chatbot đầu tiên giữ prompt, key, ki
     assert.ok(zalo && zalo.enabled && zalo.href === 'https://zalo.me/legacy'); assert.ok(messenger && !messenger.enabled);
     assert.ok(detail.assetUrls.avatar.startsWith('/api/public/assets/'));
     assert.ok(zalo.iconUrl && zalo.iconUrl.includes('/api/public/assets/'));
+    assert.ok(detail.assetUrls.launcher.startsWith('/api/public/assets/'));
+    const migratedWidget = detail.draftConfig.appearance.contactWidget;
+    assert.equal(migratedWidget.mode, 'multi_channel');
+    assert.equal(migratedWidget.launcher.iconAssetId, detail.draftConfig.appearance.assets.launcher);
+    assert.ok(migratedWidget.channels.some(channel => channel.action.type === 'ai_chat'));
+    assert.equal(migratedWidget.channels.find(channel => channel.action.type === 'zalo').action.url, 'https://zalo.me/legacy');
+    assert.equal(migratedWidget.channels.find(channel => channel.action.type === 'messenger').enabled, false);
     assert.equal(detail.knowledge.chunkCount, 4); assert.ok(detail.knowledge.sourceCount >= 4);
     assert.ok(!JSON.stringify(detail).includes('sk-legacy-key-for-migration-123456'));
     const providers = (await request('GET', '/api/providers')).data.providers; assert.equal(providers.length, 1); assert.equal(providers[0].type, 'deepseek'); assert.equal(providers[0].hasKey, true); assert.ok(!JSON.stringify(providers).includes('sk-legacy-key-for-migration-123456'));
@@ -97,7 +105,7 @@ test('migration phiên bản cũ sang chatbot đầu tiên giữ prompt, key, ki
     assert.ok(sourceList.some(s => s.type === 'crawl')); assert.ok(sourceList.some(s => s.type === 'urls')); assert.ok(sourceList.some(s => s.type === 'file')); assert.ok(sourceList.some(s => s.type === 'text'));
     const pub = await fetch(`${app.base}/api/public/widget/${bot.widgetId}/config`, { headers: { origin: new URL(websiteUrl).origin } });
     assert.equal(pub.status, 200); const cfg = await pub.json(); assert.equal(cfg.title, 'BOO Assistant Legacy'); assert.equal(cfg.welcomeMessage, 'Chào bạn từ phiên bản cũ');
-    const pubText = JSON.stringify(cfg); assert.ok(!pubText.includes('sk-legacy-key')); assert.ok(!pubText.includes('LEGACY-PROMPT-MARKER')); assert.ok(cfg.contactChannels.some(c => c.label === 'Zalo')); assert.ok(!cfg.contactChannels.some(c => c.label === 'Messenger'));
+    const pubText = JSON.stringify(cfg); assert.ok(!pubText.includes('sk-legacy-key')); assert.ok(!pubText.includes('LEGACY-PROMPT-MARKER')); assert.ok(cfg.contactChannels.some(c => c.label === 'Zalo')); assert.ok(!cfg.contactChannels.some(c => c.label === 'Messenger')); assert.equal(cfg.contactWidget.mode, 'multi_channel');
     // Chạy lại không nhân đôi dữ liệu; file cũ vẫn còn nguyên (migration không phá dữ liệu nguồn).
     await stopApp(app.child); app = await startApp(env, port); cookie = ''; await request('POST', '/api/auth/login', { email: 'owner@test.local', password: 'OwnerPass!2345' });
     assert.equal((await request('GET', '/api/bots')).data.bots.length, 1);

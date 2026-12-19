@@ -27,7 +27,8 @@
     "mammoth": "^1.12.1",
     "pdf-parse": "1.1.1",
     "read-excel-file": "^9.3.29",
-    "robots-parser": "^3.0.1"
+    "robots-parser": "^3.0.1",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@fontsource-variable/inter": "^5.2.0",

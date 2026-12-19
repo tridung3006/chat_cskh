@@ -9,6 +9,7 @@ import { defaultConfig, normalizeBotConfig } from './bot-config.js';
 import { createBot, getBotRow, getDraftConfig, saveDraftConfig, publishBot, addDomain } from './bot-service.js';
 import { createKnowledgeSource, enqueueIndexJob } from './knowledge.js';
 import { sanitizeErrorMessage } from './security.js';
+import { buildContactWidgetFromAppearance } from '../shared/contact-widget.js';
 
 function decryptLegacy(packed, key) {
   const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(packed.iv, 'base64'));
@@ -155,6 +156,10 @@ export async function runLegacyMigrationIfNeeded({ force = false } = {}) {
   cfg.appearance.contactChannels = [];
   const avatarAsset = s.iconVersion ? await copyLegacyAssetByNames(botRow, [path.join(config.dataDir, 'bot-icon.bin'), path.resolve('data/bot-icon.bin')], s.iconMime || 'image/png', 'avatar') : null;
   if (avatarAsset) cfg.appearance.assets.avatar = avatarAsset;
+  if (s.contactIcons?.launcher?.version) {
+    const launcherAsset = await copyLegacyAssetByNames(botRow, [path.join(config.dataDir, 'contact-icon-launcher.bin'), path.resolve('data/contact-icon-launcher.bin')], s.contactIcons.launcher.mime || 'image/png', 'launcher');
+    if (launcherAsset) cfg.appearance.assets.launcher = launcherAsset;
+  }
   for (const [type, label, legacyUrl] of [['zalo', 'Zalo', s.zaloUrl], ['messenger', 'Messenger', s.messengerUrl]]) {
     const enabled = s.contactVisibility?.[type] !== false;
     let iconUrl = '';
@@ -169,6 +174,7 @@ export async function runLegacyMigrationIfNeeded({ force = false } = {}) {
   for (const origin of s.origins || []) {
     try { if (new URL(origin).origin !== new URL(websiteUrl).origin) addDomain(botRow, origin, null); } catch {}
   }
+  cfg.appearance.contactWidget = buildContactWidgetFromAppearance(cfg.appearance, { mode: 'multi_channel' });
   saveDraftConfig(botRow, cfg, null);
 
   const sourceIdsByKind = {};

@@ -1,10 +1,13 @@
 import { config } from './config.js';
+import fsSync from 'node:fs';
+import path from 'node:path';
 import { db, nowIso, transaction, parseJson, audit } from './db.js';
 import { newId, newWidgetId, decryptSecret, encryptSecret } from './crypto.js';
 import { ApiError, normalizeOrigin, normalizeWebsiteUrl } from './security.js';
-import { defaultConfig, normalizeBotConfig } from './bot-config.js';
+import { defaultConfig, normalizeBotConfig, withContactWidget } from './bot-config.js';
 import { accessibleBots } from './auth.js';
 import { knowledgeSummary, enqueueIndexJob, clearBotKnowledge } from './knowledge.js';
+import { validateContactWidgetForPublish, contactWidgetNeedsAi } from '../shared/contact-widget.js';
 
 export function getBotRow(botId) {
   return db.prepare('SELECT * FROM bots WHERE id = ?').get(botId);
@@ -12,14 +15,14 @@ export function getBotRow(botId) {
 
 export function getDraftConfig(botId) {
   const row = db.prepare('SELECT draft_json FROM bot_configs WHERE bot_id = ?').get(botId);
-  return row ? parseJson(row.draft_json, null) : null;
+  return row ? withContactWidget(parseJson(row.draft_json, null)) : null;
 }
 
 export function getPublishedConfig(botRow, version = null) {
   const target = version || botRow.published_version;
   if (!target) return null;
   const row = db.prepare('SELECT config_json FROM bot_config_versions WHERE bot_id = ? AND version = ?').get(botRow.id, target);
-  return row ? parseJson(row.config_json, null) : null;
+  return row ? withContactWidget(parseJson(row.config_json, null)) : null;
 }
 
 export function assetUrls(widgetId, configValue) {
@@ -209,13 +212,19 @@ export function publishBot(botRow, user, note = '', ip = null) {
   if (botRow.status === 'archived') throw new ApiError(409, 'ARCHIVED', 'Không thể publish chatbot đang lưu trữ.');
   const cfg = getDraftConfig(botRow.id);
   if (!cfg) throw new ApiError(409, 'NO_DRAFT', 'Không có bản nháp để publish.');
-  if (!cfg.ai.providerId || !cfg.ai.model) throw new ApiError(400, 'AI_NOT_CONFIGURED', 'Chọn nhà cung cấp AI và model trước khi publish.');
-  const provider = db.prepare('SELECT * FROM ai_providers WHERE id = ?').get(cfg.ai.providerId);
-  if (!provider) throw new ApiError(400, 'PROVIDER_NOT_FOUND', 'Nhà cung cấp AI không tồn tại.');
-  let keyAvailable = Boolean(provider.api_key_enc);
-  if (cfg.ai.keyId) keyAvailable = Boolean(db.prepare('SELECT 1 FROM bot_ai_keys WHERE id = ? AND bot_id = ?').get(cfg.ai.keyId, botRow.id));
-  if (provider.type !== 'custom' && !keyAvailable) throw new ApiError(400, 'AI_NOT_CONFIGURED', 'Chưa có API key cho nhà cung cấp AI đã chọn.');
-  if (!cfg.instructions.role || !cfg.instructions.scope) throw new ApiError(400, 'INSTRUCTIONS_REQUIRED', 'Cần nhập vai trò và phạm vi tư vấn trước khi publish.');
+  const contactWidget = cfg.appearance?.contactWidget || defaultConfig(botRow.name).appearance.contactWidget;
+  const widgetErrors = validateContactWidgetForPublish(contactWidget);
+  if (widgetErrors.length) throw new ApiError(400, 'INVALID_CONTACT_WIDGET', widgetErrors.join(' '));
+  const needsAi = contactWidgetNeedsAi(contactWidget);
+  if (needsAi) {
+    if (!cfg.ai.providerId || !cfg.ai.model) throw new ApiError(400, 'AI_NOT_CONFIGURED', 'Chọn nhà cung cấp AI và model trước khi publish.');
+    const provider = db.prepare('SELECT * FROM ai_providers WHERE id = ?').get(cfg.ai.providerId);
+    if (!provider) throw new ApiError(400, 'PROVIDER_NOT_FOUND', 'Nhà cung cấp AI không tồn tại.');
+    let keyAvailable = Boolean(provider.api_key_enc);
+    if (cfg.ai.keyId) keyAvailable = Boolean(db.prepare('SELECT 1 FROM bot_ai_keys WHERE id = ? AND bot_id = ?').get(cfg.ai.keyId, botRow.id));
+    if (provider.type !== 'custom' && !keyAvailable) throw new ApiError(400, 'AI_NOT_CONFIGURED', 'Chưa có API key cho nhà cung cấp AI đã chọn.');
+    if (!cfg.instructions.role || !cfg.instructions.scope) throw new ApiError(400, 'INSTRUCTIONS_REQUIRED', 'Cần nhập vai trò và phạm vi tư vấn trước khi publish.');
+  }
   if (!cfg.appearance.title) throw new ApiError(400, 'INVALID_APPEARANCE', 'Tên hiển thị của chatbot không được để trống.');
   const nextVersion = botRow.published_version + 1;
   const t = nowIso();
@@ -241,14 +250,14 @@ export function listVersions(botId) {
 export function getVersion(botId, versionId) {
   const row = db.prepare('SELECT * FROM bot_config_versions WHERE id = ? AND bot_id = ?').get(versionId, botId);
   if (!row) throw new ApiError(404, 'VERSION_NOT_FOUND', 'Không tìm thấy phiên bản cấu hình.');
-  return { id: row.id, version: row.version, note: row.note || '', createdAt: row.created_at, config: parseJson(row.config_json, null) };
+  return { id: row.id, version: row.version, note: row.note || '', createdAt: row.created_at, config: withContactWidget(parseJson(row.config_json, null)) };
 }
 
 export function restoreVersion(botRow, versionId, user, ip = null) {
   if (botRow.status === 'archived') throw new ApiError(409, 'ARCHIVED', 'Hãy khôi phục chatbot khỏi lưu trữ trước.');
   const version = db.prepare('SELECT * FROM bot_config_versions WHERE id = ? AND bot_id = ?').get(versionId, botRow.id);
   if (!version) throw new ApiError(404, 'VERSION_NOT_FOUND', 'Không tìm thấy phiên bản cấu hình.');
-  const cfg = parseJson(version.config_json, null);
+  const cfg = withContactWidget(parseJson(version.config_json, null));
   db.prepare('UPDATE bot_configs SET draft_json = ?, updated_by = ?, updated_at = ? WHERE bot_id = ?').run(JSON.stringify(cfg), user?.id || null, nowIso(), botRow.id);
   db.prepare('UPDATE bots SET updated_at = ? WHERE id = ?').run(nowIso(), botRow.id);
   audit({ userId: user?.id, botId: botRow.id, action: 'config.restore_version', entityType: 'bot_config_version', entityId: String(versionId), details: { version: version.version }, ip });
@@ -259,12 +268,41 @@ export function duplicateBot(botRow, user, ip = null) {
   const draft = getDraftConfig(botRow.id) || defaultConfig(botRow.name);
   const copyConfig = structuredClone(draft);
   copyConfig.appearance.title = `${draft.appearance.title} (bản sao)`.slice(0, 80);
-  copyConfig.appearance.assets = { logo: null, avatar: null, launcher: null };
   const oldKeyId = copyConfig.ai.keyId;
   copyConfig.ai.keyId = null;
   const id = newId();
   const t = nowIso();
   let newName = `${botRow.name} (bản sao)`.slice(0, 80);
+  const assetMap = new Map();
+  const copiedAssets = [];
+  const uploadsDir = path.join(config.dataDir, 'uploads');
+  for (const asset of db.prepare('SELECT * FROM bot_assets WHERE bot_id = ?').all(botRow.id)) {
+    try {
+      const ext = path.extname(asset.file_name) || '.bin';
+      const newAssetId = newId();
+      const newFileName = `${newAssetId}${ext}`;
+      fsSync.mkdirSync(path.join(uploadsDir, id), { recursive: true });
+      fsSync.copyFileSync(path.join(uploadsDir, botRow.id, asset.file_name), path.join(uploadsDir, id, newFileName));
+      assetMap.set(asset.id, newAssetId);
+      copiedAssets.push({ ...asset, newAssetId, newFileName });
+    } catch (error) {
+      console.warn(JSON.stringify({ event: 'asset_duplicate_skipped', assetId: asset.id, message: error.message }));
+    }
+  }
+  const mapAssetId = oldId => oldId ? assetMap.get(oldId) || null : null;
+  copyConfig.appearance.assets = Object.fromEntries(['logo', 'avatar', 'launcher'].map(kind => [kind, mapAssetId(copyConfig.appearance.assets?.[kind])]));
+  const copiedWidget = copyConfig.appearance.contactWidget;
+  if (copiedWidget) {
+    copiedWidget.launcher.iconAssetId = mapAssetId(copiedWidget.launcher.iconAssetId);
+    copiedWidget.launcher.openAssetId = mapAssetId(copiedWidget.launcher.openAssetId);
+    for (const channel of copiedWidget.channels || []) {
+      if (channel.icon?.source === 'upload') {
+        const mapped = mapAssetId(channel.icon.assetId);
+        if (mapped) channel.icon.assetId = mapped;
+        else channel.icon = { ...channel.icon, source: 'builtin', assetId: null, icon: channel.icon.icon || 'link' };
+      }
+    }
+  }
   transaction(() => {
     db.prepare(`INSERT INTO bots(id, widget_id, name, website_url, status, monthly_budget_usd, monthly_request_limit, retention_days, created_by, created_at, updated_at)
       VALUES (?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)`)
@@ -278,6 +316,9 @@ export function duplicateBot(botRow, user, ip = null) {
       }
     }
     db.prepare('INSERT INTO bot_configs(bot_id, draft_json, updated_by, updated_at) VALUES (?, ?, ?, ?)').run(id, JSON.stringify(copyConfig), user?.id || null, t);
+    for (const asset of copiedAssets) {
+      db.prepare('INSERT INTO bot_assets(id, bot_id, kind, mime, file_name, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(asset.newAssetId, id, asset.kind, asset.mime, asset.newFileName, t);
+    }
     for (const domain of db.prepare('SELECT origin FROM bot_domains WHERE bot_id = ?').all(botRow.id)) {
       db.prepare('INSERT INTO bot_domains(bot_id, origin, added_by, created_at) VALUES (?, ?, ?, ?)').run(id, domain.origin, user?.id || null, t);
     }

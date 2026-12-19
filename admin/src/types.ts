@@ -19,6 +19,33 @@ export interface ContactChannel {
   id: string; type: 'zalo' | 'messenger' | 'whatsapp' | 'hotline' | 'email' | 'custom';
   label: string; href: string; enabled: boolean; icon: string; iconUrl?: string;
 }
+export type ContactWidgetMode = 'multi_channel' | 'ai_chat' | 'contact_only';
+export type ContactActionType = 'ai_chat' | 'external_url' | 'messenger' | 'zalo' | 'whatsapp' | 'phone' | 'email' | 'custom_url' | 'deep_link';
+export interface ContactAction { type: ContactActionType; url: string; openInNewTab: boolean; }
+export interface ContactIconConfig { source: 'builtin' | 'upload' | 'url'; icon: string; assetId: string | null; url: string; fit: 'contain' | 'cover'; size: number | null; padding: number | null; mode: 'with_background' | 'full_image' | 'transparent'; }
+export interface ContactStyleOverrides { backgroundColor?: string; hoverBackgroundColor?: string; textColor?: string; fontSize?: number; fontWeight?: number; buttonSize?: number; borderRadius?: number; shadow?: 'none' | 'soft' | 'medium' | 'strong'; hoverEffect?: 'expand' | 'lift' | 'none'; }
+export interface ContactWidgetChannel {
+  id: string; name: string; label: string; enabled: boolean; action: ContactAction; icon: ContactIconConfig;
+  style: ContactStyleOverrides; visibility: { desktop: boolean; mobile: boolean };
+}
+export interface ContactLauncherConfig {
+  icon: string; iconAssetId: string | null; openIcon: string; openAssetId: string | null;
+  imageMode: 'icon_with_background' | 'full_image' | 'transparent'; iconSize: number; iconAlign: 'center' | 'left' | 'right';
+  backgroundColor: string; backgroundOpacity: number; hoverBackgroundColor: string; iconColor: string;
+  width: number; height: number; borderRadius: number; borderWidth: number; borderColor: string;
+  shadow: 'none' | 'soft' | 'medium' | 'strong'; hoverEffect: 'scale' | 'lift' | 'none'; hoverScale: number;
+  clickAnimation: boolean; openEffect: 'scale' | 'fade' | 'none'; changeIconOnOpen: boolean; autoCollapse: boolean; autoCollapseDelayMs: number; zIndex: number;
+  cornerDesktop: 'left' | 'right'; offsetDesktopX: number; offsetDesktopY: number; cornerMobile: 'left' | 'right'; offsetMobileX: number; offsetMobileY: number;
+}
+export interface ContactChannelDefaults {
+  buttonSize: number; borderRadius: number; fontSize: number; fontWeight: number; textColor: string; backgroundColor: string; hoverBackgroundColor: string;
+  logoSize: number; logoPadding: number; shadow: 'none' | 'soft' | 'medium' | 'strong'; hoverEffect: 'expand' | 'lift' | 'none'; gap: number;
+}
+export interface ContactWidgetConfig {
+  mode: ContactWidgetMode; launcher: ContactLauncherConfig; channelDefaults: ContactChannelDefaults;
+  animation: { enabled: boolean; durationMs: number; easing: string; }; mobile: { labelMode: 'show_labels' | 'icon_only' | 'tap_to_reveal'; };
+  channels: ContactWidgetChannel[];
+}
 export interface BusinessHours { enabled: boolean; timezone: string; days: number[]; start: string; end: string; }
 export interface BotConversationConfig {
   welcomeMessage: string; suggestedQuestions: string[]; quickReplies: QuickReply[];
@@ -31,6 +58,7 @@ export interface BotAppearance {
   position: 'left' | 'right'; offsetX: number; offsetY: number; placeholder: string;
   showBranding: boolean; assets: { logo: string | null; avatar: string | null; launcher: string | null };
   contactChannels: ContactChannel[];
+  contactWidget: ContactWidgetConfig;
   displayRules: { devices: string[]; urlMode: 'all' | 'include' | 'exclude'; urls: string[]; autoOpenSeconds: number; onlyBusinessHours: boolean; };
 }
 export interface BotConfig { ai: AiConfig; instructions: BotInstructions; conversation: BotConversationConfig; appearance: BotAppearance; }
@@ -101,6 +129,20 @@ export interface Metrics {
   positiveFeedback: number; negativeFeedback: number; positiveRate: number | null; unanswered: number;
   contactClicks: number; inputTokens: number; outputTokens: number; estimatedCostUsd: number;
   apiErrors: number; providerCalls: number; unpricedCalls: number; needsSupport: number;
+  widgetImpressions?: number; menuOpens?: number; aiChatOpens?: number; channelClicks?: number;
+}
+export interface ContactWidgetChannelMetric {
+  channelId: string; channelName: string; label: string; botId: string; botName: string; actionType: string; icon: string;
+  clicks: number; desktopClicks: number; mobileClicks: number; unknownClicks: number; clickRate: number | null; sharePercent: number;
+}
+export interface ContactWidgetAnalytics {
+  impressions: number; menuOpens: number; channelClicks: number; aiChatOpens: number; aiConversations: number;
+  channelClickRate: number | null; aiOpenRate: number | null;
+  channels: ContactWidgetChannelMetric[];
+  daily: { date: string; impressions: number; menuOpens: number; clicks: number; aiChatOpens: number }[];
+  hourly: { hour: number; clicks: number }[];
+  pages: { url: string; clicks: number }[];
+  devices: { device: string; clicks: number }[];
 }
 export interface AnalyticsData {
   range: { from: string; to: string }; scope: string; metrics: Metrics;
@@ -110,6 +152,7 @@ export interface AnalyticsData {
   unansweredQuestions: { question: string; count: number; latestAt: string; userMessageId: string; conversationId?: string }[];
   recentErrors: { id: string; botId: string; botName: string; conversationId: string; provider: string; model: string; code: string; message: string; createdAt: string }[];
   contactChannels: { label: string; count: number }[];
+  contactWidget: ContactWidgetAnalytics;
   definitions: Record<string, string>;
 }
 export interface PlaygroundResult {
