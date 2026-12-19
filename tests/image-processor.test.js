@@ -85,8 +85,84 @@ test('Opaque full-image logo keeps its canvas; bad image payloads and unsafe for
   assert.equal(result.analysis.originalHeight, 150);
   assert.equal(result.width, 256);
   assert.equal(result.height, 128);
+  assert.equal(result.analysis.hasTransparency, false);
+  assert.equal(result.analysis.sourceHasTransparency, false);
   await assert.rejects(() => processLogoImage(Buffer.from('not an image at all and long enough'), 'image/png'), /không khớp định dạng/);
   await assert.rejects(() => processLogoImage(Buffer.alloc(2 * 1024 * 1024 + 1, 1), 'image/png'), /2 MB/);
   await assert.rejects(() => processLogoImage(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'image/gif'), /Chỉ chấp nhận/);
   await assert.rejects(() => processLogoImage(Buffer.from('<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/passwd">]><svg/>'), 'image/svg+xml'), /DOCTYPE|ENTITY/);
+});
+
+test('Opaque PNG with an alpha channel is never trimmed, keyed or recolored; white-square artwork is warned as opaque', async () => {
+  const opaqueRgba = await sharp({ create: { width: 300, height: 180, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 255 } } })
+    .composite([{ input: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="180"><rect x="88" y="35" width="124" height="110" rx="18" fill="#1666d6"/><circle cx="150" cy="90" r="25" fill="#ffffff"/></svg>'), left: 0, top: 0 }])
+    .png().toBuffer();
+  assert.equal((await sharp(opaqueRgba).metadata()).hasAlpha, true, 'input has an alpha channel, but every pixel is opaque');
+  const opaque = await processLogoImage(opaqueRgba, 'image/png');
+  assert.equal(opaque.analysis.sourceHasTransparency, false);
+  assert.equal(opaque.analysis.hasTransparency, false);
+  assert.equal(opaque.analysis.trimmed, false, 'opaque alpha-channel PNG must keep its original white background/canvas');
+  assert.equal(opaque.analysis.originalWidth, 300);
+  assert.equal(opaque.analysis.originalHeight, 180);
+  assert.equal(opaque.width, 256);
+  assert.equal(opaque.height, 154);
+  const opaquePixels = await sharp(opaque.buffer).raw().toBuffer({ resolveWithObject: true });
+  const corner = (0 * opaquePixels.info.width + 0) * opaquePixels.info.channels;
+  assert.deepEqual([...opaquePixels.data.subarray(corner, corner + 4)], [255, 255, 255, 255], 'white background pixels are preserved untouched');
+
+  const whiteSquare = await sharp({ create: { width: 256, height: 256, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+    .composite([{ input: await sharp({ create: { width: 180, height: 180, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 255 } } }).png().toBuffer(), left: 38, top: 38 }])
+    .png().toBuffer();
+  const squared = await processLogoImage(whiteSquare, 'image/png');
+  assert.equal(squared.analysis.sourceHasTransparency, true, 'source has a transparent outer canvas');
+  assert.equal(squared.analysis.trimmed, true);
+  assert.equal(squared.width, 180);
+  assert.equal(squared.height, 180);
+  assert.equal(squared.analysis.hasTransparency, false, 'the opaque white artwork fills its trimmed button area and must trigger the Admin warning');
+});
+
+test('PNG logos of varied size/aspect/alpha keep ratio, stay within 256px, and never get enlarged', async () => {
+  const cases = [
+    { name: 'wide', canvas: [480, 180], shape: '<ellipse cx="240" cy="90" rx="180" ry="55" fill="#b83267"/>', expectedRatio: 360 / 110, alpha: true },
+    { name: 'tall', canvas: [180, 480], shape: '<ellipse cx="90" cy="240" rx="55" ry="180" fill="#0f7a45"/>', expectedRatio: 110 / 360, alpha: true },
+    { name: 'tiny', canvas: [36, 36], shape: '<circle cx="18" cy="18" r="16" fill="#7c3aed"/>', expectedRatio: 1, alpha: true },
+    { name: 'small-wide', canvas: [90, 40], shape: '<rect x="5" y="5" width="80" height="30" rx="8" fill="#1f4ed8"/>', expectedRatio: 80 / 30, alpha: true }
+  ];
+  for (const item of cases) {
+    const png = await sharp({ create: { width: item.canvas[0], height: item.canvas[1], channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+      .composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${item.canvas[0]}" height="${item.canvas[1]}">${item.shape}</svg>`), left: 0, top: 0 }])
+      .png().toBuffer();
+    const result = await processLogoImage(png, 'image/png');
+    assert.ok(result.width <= 256 && result.height <= 256, `${item.name}: output ≤256px`);
+    assert.ok(result.width <= item.canvas[0] && result.height <= item.canvas[1], `${item.name}: no upscaling`);
+    assert.ok(pngSignature(result.buffer));
+    assert.equal(result.mime, 'image/png');
+    assert.equal(result.analysis.hasTransparency, true, `${item.name}: transparency preserved`);
+    assert.ok(result.analysis.sourceHasTransparency, `${item.name}: source transparency detected`);
+    assert.ok(Math.abs(result.width / result.height - item.expectedRatio) < 0.08, `${item.name}: ratio preserved (${result.width}×${result.height})`);
+    const actual = await sharp(result.buffer).metadata();
+    assert.equal(actual.hasAlpha, true);
+    assert.ok(actual.width === result.width && actual.height === result.height);
+    if (item.name === 'tiny') {
+      assert.ok(result.width <= 36 && result.width === result.analysis.trimmedWidth, 'small icon is trimmed lightly and never upscaled/blurred');
+      assert.ok(result.analysis.trimmedWidth < 36, 'transparent margin of the circle is trimmed');
+    }
+  }
+});
+
+test('Transparent PNG white details are preserved; only the transparent outer canvas is trimmed', async () => {
+  const transparent = await sharp({ create: { width: 260, height: 260, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } } })
+    .composite([{ input: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="260" height="260"><circle cx="130" cy="130" r="95" fill="#2563eb"/><rect x="88" y="117" width="84" height="26" rx="6" fill="#ffffff"/></svg>'), left: 0, top: 0 }])
+    .png().toBuffer();
+  const result = await processLogoImage(transparent, 'image/png');
+  assert.equal(result.analysis.hasTransparency, true);
+  assert.equal(result.analysis.sourceHasTransparency, true);
+  const raw = await sharp(result.buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = raw;
+  const at = (x, y) => [...data.subarray((y * info.width + x) * info.channels, (y * info.width + x) * info.channels + 4)];
+  const c = [Math.floor(info.width / 2), Math.floor(info.height / 2)];
+  assert.deepEqual(at(c[0], c[1]), [255, 255, 255, 255], 'opaque white detail inside transparent logo is preserved untouched');
+  assert.ok(at(Math.floor(info.width * 0.27), Math.floor(info.height * 0.27))[2] > 150, 'original blue logo color is preserved');
+  const corner = at(0, 0);
+  assert.equal(corner[3], 0, 'transparent canvas outside the trimmed logo remains transparent');
 });

@@ -2,7 +2,8 @@ import { config } from './config.js';
 import { newId } from './crypto.js';
 import {
   buildDefaultContactWidget, buildContactWidgetFromAppearance, legacyChannelToContactChannel,
-  normalizeContactWidget, resolveContactWidget, channelDestination, deepClone
+  normalizeContactWidget, resolveContactWidget, channelDestination, deepClone,
+  DEFAULT_CHANNEL_DEFAULTS, DEFAULT_MOBILE, DEFAULT_ANIMATION
 } from '../shared/contact-widget.js';
 
 export const CHANNEL_TYPES = ['zalo', 'messenger', 'whatsapp', 'hotline', 'email', 'custom'];
@@ -259,6 +260,16 @@ export function withContactWidget(configValue) {
   if (!configValue.appearance.contactWidget) {
     configValue.appearance.contactWidget = buildContactWidgetFromAppearance(configValue.appearance, { mode: 'ai_chat' });
   }
+  const widget = configValue.appearance.contactWidget;
+  const storedDefaults = widget.channelDefaults && typeof widget.channelDefaults === 'object' ? widget.channelDefaults : {};
+  const defaults = { ...deepClone(DEFAULT_CHANNEL_DEFAULTS), ...storedDefaults };
+  if (!Object.hasOwn(storedDefaults, 'iconColor')) {
+    defaults.iconColor = /^#[0-9a-f]{6}$/i.test(storedDefaults.textColor || '') ? storedDefaults.textColor.toLowerCase() : DEFAULT_CHANNEL_DEFAULTS.iconColor;
+  }
+  widget.channelDefaults = defaults;
+  widget.mobile = deepClone(DEFAULT_MOBILE);
+  widget.animation = { ...deepClone(DEFAULT_ANIMATION), ...(widget.animation || {}) };
+  widget.channels = (widget.channels || []).map(channel => ({ ...channel, icon: { colorMode: 'original', ...(channel.icon || {}) } }));
   return configValue;
 }
 

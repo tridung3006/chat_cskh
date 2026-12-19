@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS bot_assets (
   kind TEXT NOT NULL,
   mime TEXT NOT NULL,
   file_name TEXT NOT NULL,
+  meta_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
 );
 
@@ -282,6 +283,11 @@ CREATE TABLE IF NOT EXISTS rate_limits (
   PRIMARY KEY (key, window_start)
 );
 `);
+
+// Nâng cấp DB đã tồn tại từ bản trước mà không tạo lại bảng.
+if (!db.prepare('PRAGMA table_info(bot_assets)').all().some(column => column.name === 'meta_json')) {
+  db.exec("ALTER TABLE bot_assets ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'");
+}
 
 export const nowIso = () => new Date().toISOString();
 

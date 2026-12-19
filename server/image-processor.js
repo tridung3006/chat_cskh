@@ -76,11 +76,12 @@ function analyzePixels(data, info) {
     if (score > best) { best = score; suggestedBackgroundColor = candidate; }
   }
   const suggestedTextColor = pickTextColor(suggestedBackgroundColor);
+  const transparentRatio = Math.round(transparent / (width * height) * 1000) / 1000;
   return {
     dominantColor, averageColor, suggestedBackgroundColor, suggestedTextColor,
     contrastWithDominant: Math.round(contrastRatio(suggestedBackgroundColor, dominantColor) * 100) / 100,
     contrastText: Math.round(contrastRatio(suggestedBackgroundColor, suggestedTextColor) * 100) / 100,
-    hasTransparency: transparent > 0, transparentRatio: Math.round(transparent / (width * height) * 1000) / 1000
+    hasTransparency: transparent > 0 && transparentRatio >= 0.002, transparentRatio
   };
 }
 
@@ -99,17 +100,19 @@ export async function processLogoImage(input, mime) {
     if (!originalMeta.width || !originalMeta.height || originalMeta.width > 5000 || originalMeta.height > 5000) throw new Error('Kích thước ảnh vượt quá giới hạn (tối đa 5000 px mỗi cạnh).');
   } catch (error) { throw new Error(error.message || 'Không đọc được file ảnh.'); }
 
-  // Đọc lại từ nguồn (sharp tiêu thụ pipeline sau metadata). Ảnh có alpha sẽ trim viền trong suốt;
-  // ảnh nền đục được giữ nguyên vì có thể là logo full-bleed.
+  // Chỉ trim khi pixel thực sự trong suốt. PNG có alpha channel nhưng alpha=255 khắp ảnh
+  // (ví dụ ảnh nền trắng) không được trim/đổi màu, vì đó là nội dung ảnh do admin tải lên.
   let rotated;
   try {
     rotated = await sharp(source, { limitInputPixels: 16_000_000, density: mime === 'image/svg+xml' ? 192 : 72, animated: false }).rotate().png().toBuffer();
     const meta = await sharp(rotated).metadata();
+    const beforeProbe = await sharp(rotated).ensureAlpha().resize(64, 64, { fit: 'inside' }).raw().toBuffer({ resolveWithObject: true });
+    const sourceHasTransparency = analyzePixels(beforeProbe.data, beforeProbe.info).hasTransparency;
     let trimmed = rotated, trimmedWidth = meta.width, trimmedHeight = meta.height, trimmedEnabled = false;
-    if (meta.hasAlpha) {
+    if (sourceHasTransparency) {
       try {
         const trimResult = await sharp(rotated).trim({ threshold: 12 }).png().toBuffer({ resolveWithObject: true });
-        if (trimResult.info.width >= 4 && trimResult.info.height >= 4) {
+        if (trimResult.info.width >= 4 && trimResult.info.height >= 4 && (trimResult.info.width < meta.width || trimResult.info.height < meta.height)) {
           trimmed = trimResult.data; trimmedWidth = trimResult.info.width; trimmedHeight = trimResult.info.height; trimmedEnabled = true;
         }
       } catch {}
@@ -123,6 +126,7 @@ export async function processLogoImage(input, mime) {
       analysis: {
         originalWidth: originalMeta.width, originalHeight: originalMeta.height,
         trimmedWidth, trimmedHeight, trimmed: trimmedEnabled,
+        sourceHasTransparency,
         width: finalResult.info.width, height: finalResult.info.height, ...analysis
       }
     };

@@ -92,6 +92,7 @@ test('Contact Widget API: publish modes, processed logo uploads, custom channels
   assert.equal(created.status, 201);
   let bot = created.data.bot;
   let processedPngAssetId = null;
+  let opaquePngAssetId = null;
   assert.equal(bot.draftConfig.appearance.contactWidget.mode, 'multi_channel');
   assert.equal(bot.draftConfig.appearance.contactWidget.launcher.icon, 'phone');
   assert.equal(bot.draftConfig.appearance.contactWidget.channels[0].action.type, 'ai_chat');
@@ -144,6 +145,8 @@ test('Contact Widget API: publish modes, processed logo uploads, custom channels
     assert.equal(pngUpload.data.mime, 'image/png');
     assert.match(pngUpload.data.url, new RegExp(`^/api/public/assets/${bot.widgetId}/`));
     assert.equal(pngUpload.data.analysis.trimmed, true);
+    assert.equal(pngUpload.data.analysis.hasTransparency, true);
+    assert.equal(pngUpload.data.analysis.sourceHasTransparency, true);
     assert.ok(pngUpload.data.analysis.originalWidth === 360 && pngUpload.data.analysis.trimmedWidth < 360);
     assert.ok(pngUpload.data.width <= 256 && pngUpload.data.height <= 256);
     assert.match(pngUpload.data.analysis.suggestedBackgroundColor, /^#[0-9a-f]{6}$/);
@@ -154,6 +157,20 @@ test('Contact Widget API: publish modes, processed logo uploads, custom channels
     assert.match(assetFetch.headers.get('content-type') || '', /image\/png/);
     const bytes = Buffer.from(await assetFetch.arrayBuffer());
     assert.equal(bytes[0], 0x89);
+
+    const opaqueWhitePng = await sharp({ create: { width: 240, height: 140, channels: 4, background: { r: 255, g: 255, b: 255, alpha: 255 } } })
+      .composite([{ input: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="140"><circle cx="120" cy="70" r="44" fill="#1666d6"/></svg>'), left: 0, top: 0 }])
+      .png().toBuffer();
+    const opaqueUpload = await owner.request('POST', `/api/bots/${bot.id}/assets/process?kind=contact-channel`, {
+      body: opaqueWhitePng, raw: true, headers: { 'content-type': 'application/octet-stream', 'x-file-type': 'image/png', 'x-file-name': 'opaque.png' }
+    });
+    assert.equal(opaqueUpload.status, 201, opaqueUpload.text);
+    assert.equal(opaqueUpload.data.analysis.hasTransparency, false, 'opaque PNG (even with alpha channel) triggers the Admin transparent-background warning');
+    assert.equal(opaqueUpload.data.analysis.sourceHasTransparency, false);
+    assert.equal(opaqueUpload.data.analysis.trimmed, false, 'opaque white canvas is not auto-trimmed or keyed out');
+    assert.equal(opaqueUpload.data.analysis.originalWidth, 240);
+    assert.equal(opaqueUpload.data.analysis.originalHeight, 140);
+    opaquePngAssetId = opaqueUpload.data.assetId;
 
     const unsafeSvg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="150" onload="alert(1)">
       <script>window.pwned=1</script><foreignObject><iframe src="https://evil.example"></iframe></foreignObject>
@@ -183,8 +200,14 @@ test('Contact Widget API: publish modes, processed logo uploads, custom channels
     assert.equal(crossBot.status, 404);
 
     const detail = (await owner.get(`/api/bots/${bot.id}`)).data.bot;
+    assert.equal(detail.assetMeta[pngUpload.data.assetId].hasTransparency, true, 'asset transparency metadata persists for Admin warnings after reload');
+    assert.equal(detail.assetMeta[opaquePngAssetId].hasTransparency, false);
+    assert.equal((await owner.get(`/api/bots/${bot.id}/assets/${pngUpload.data.assetId}/meta`)).data.meta.hasTransparency, true);
+    assert.equal((await owner.get(`/api/bots/${botB.id}/assets/${pngUpload.data.assetId}/meta`)).status, 404, 'asset metadata is scoped to its own bot');
+    assert.equal((await new Client(base).get(`/api/bots/${bot.id}/assets/${pngUpload.data.assetId}/meta`)).status, 401);
     const widget = deepClone(detail.draftConfig.appearance.contactWidget);
-    widget.channels.find(channel => channel.id === 'custom-x-qa').icon = { source: 'upload', icon: 'x', assetId: pngUpload.data.assetId, url: '', fit: 'contain', size: null, padding: null, mode: 'with_background' };
+    widget.channels.find(channel => channel.id === 'custom-x-qa').icon = { source: 'upload', icon: 'x', assetId: pngUpload.data.assetId, url: '', fit: 'contain', size: null, padding: null, mode: 'with_background', colorMode: 'monochrome' };
+    widget.channels.find(channel => channel.id === 'custom-x-qa').style = { iconColor: '#facc15', labelPaddingX: 24 };
     const svgChannel = templateToChannel('custom', {});
     svgChannel.id = 'svg-channel-qa'; svgChannel.name = 'Kênh logo SVG'; svgChannel.label = 'Kênh SVG';
     svgChannel.action = { type: 'external_url', url: 'https://example.com/svg-channel', openInNewTab: true };
@@ -200,6 +223,10 @@ test('Contact Widget API: publish modes, processed logo uploads, custom channels
     const custom = config2.contactWidget.channels.find(channel => channel.id === 'custom-x-qa');
     assert.ok(custom.icon.url.startsWith(`/api/public/assets/${bot.widgetId}/`));
     assert.equal(custom.icon.size, config2.contactWidget.channelDefaults.logoSize);
+    assert.equal(custom.icon.colorMode, 'monochrome');
+    assert.equal(custom.style.iconColor, '#facc15');
+    assert.equal(custom.style.labelPaddingX, 24);
+    assert.equal(config2.contactWidget.mobile.labelMode, 'icon_only');
     assert.equal(config2.contactWidget.channels.find(channel => channel.id === 'svg-channel-qa').icon.mode, 'full_image');
     assert.equal(config2.contactWidget.channels.find(channel => channel.id === 'svg-channel-qa').style.buttonSize, config2.contactWidget.channelDefaults.buttonSize);
     assert.equal((await fetch(base + custom.icon.url)).status, 200);
@@ -318,6 +345,8 @@ test('Contact Widget API: publish modes, processed logo uploads, custom channels
     assert.equal((await fetch(`${base}/api/public/assets/${copy.widgetId}/${copiedAsset}`)).status, 200);
     assert.equal((await fetch(`${base}/api/public/assets/${copy.widgetId}/${originalAsset}`)).status, 404, 'original asset cannot be read via copy widget ID');
     assert.equal((await fetch(`${base}/api/public/assets/${bot.widgetId}/${copiedAsset}`)).status, 404, 'copied asset is scoped to the copy widget');
+    assert.equal(copyDetail.assetMeta[copiedAsset].hasTransparency, true, 'duplicated asset keeps transparency metadata for Admin');
+    assert.equal(originalDetail.assetMeta[originalAsset].hasTransparency, true);
     t.diagnostic(`duplicate asset remap ${originalAsset} -> ${copiedAsset}`);
   });
 });

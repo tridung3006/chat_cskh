@@ -29,15 +29,33 @@ const ICONS = {
 };
 const SHADOWS = { none: 'none', soft: '0 5px 18px rgba(15,23,42,.2),0 1px 4px rgba(15,23,42,.12)', medium: '0 10px 28px rgba(15,23,42,.26),0 2px 6px rgba(15,23,42,.15)', strong: '0 18px 44px rgba(15,23,42,.34),0 3px 9px rgba(15,23,42,.2)' };
 const DEFAULT_LAUNCHER = { icon: 'phone', iconAssetId: null, openIcon: 'close', openAssetId: null, imageMode: 'icon_with_background', iconSize: 28, iconAlign: 'center', backgroundColor: '#16181d', backgroundOpacity: 1, hoverBackgroundColor: '#272b33', iconColor: '#ffffff', width: 64, height: 64, borderRadius: 9999, borderWidth: 0, borderColor: '#ffffff', shadow: 'soft', hoverEffect: 'scale', hoverScale: 1.04, clickAnimation: true, openEffect: 'scale', changeIconOnOpen: true, autoCollapse: true, autoCollapseDelayMs: 5000, zIndex: 2147483000, cornerDesktop: 'right', offsetDesktopX: 32, offsetDesktopY: 32, cornerMobile: 'right', offsetMobileX: 16, offsetMobileY: 16 };
-const DEFAULT_CHANNEL_STYLE = { buttonSize: 56, borderRadius: 9999, fontSize: 13.5, fontWeight: 600, textColor: '#ffffff', backgroundColor: '#17191d', hoverBackgroundColor: '#2b3038', logoSize: 26, logoPadding: 8, shadow: 'soft', hoverEffect: 'expand', gap: 12 };
+const DEFAULT_CHANNEL_STYLE = { buttonSize: 56, borderRadius: 9999, fontSize: 13.5, fontWeight: 600, textColor: '#ffffff', backgroundColor: '#17191d', hoverBackgroundColor: '#2b3038', iconColor: '#ffffff', logoSize: 30, logoPadding: 8, labelPaddingX: 16, shadow: 'soft', hoverEffect: 'expand', gap: 12 };
 const DEFAULT_ANIMATION = { enabled: true, durationMs: 300, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' };
-const DEFAULT_MOBILE = { labelMode: 'show_labels' };
 
 const clampInt = (value, min, max, fallback) => { const n = Number(value); return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback; };
 const randomHex = bytes => { const a = new Uint8Array(bytes); if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(a); else for (let i = 0; i < bytes; i++) a[i] = Math.floor(Math.random() * 256); return Array.from(a, b => b.toString(16).padStart(2, '0')).join(''); };
 const localId = () => `m_${randomHex(8)}`;
 const hexToRgba = (hex, opacity = 1) => { const value = String(hex || '#000000').replace('#', ''); const r = parseInt(value.slice(0, 2), 16), g = parseInt(value.slice(2, 4), 16), b = parseInt(value.slice(4, 6), 16); return `rgba(${r},${g},${b},${Math.max(0, Math.min(1, Number(opacity)))})`; };
 const icon = (name, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.link}</svg>`;
+
+// Dùng chung @font-face cho widget thật và Live Preview để phép đo/nhãn pill không lệch font.
+export function contactFontFaces(apiBase) {
+  const base = String(apiBase || '').replace(/\/+$/, '');
+  const latinRange = 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD';
+  const vietnameseRange = 'U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB';
+  return `@font-face{font-family:'CSInter';src:url('${base}/fonts/inter-latin.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap;unicode-range:${latinRange};}@font-face{font-family:'CSInter';src:url('${base}/fonts/inter-vietnamese.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap;unicode-range:${vietnameseRange};}`;
+}
+// @font-face trong Shadow DOM không được Chromium nạp ổn định; đăng ký ở document head
+// để font thật sự tải (self-host) và Live Preview đo nhãn pill cùng một font với website.
+export function ensureContactFontFaces(doc, apiBase) {
+  if (!doc?.head) return;
+  const id = 'chat-studio-font-faces';
+  if (doc.getElementById(id)) return;
+  const style = doc.createElement('style');
+  style.id = id;
+  style.textContent = contactFontFaces(apiBase);
+  doc.head.append(style);
+}
 
 export function inBusinessHours(hours, date = new Date()) {
   if (!hours?.enabled) return true;
@@ -83,7 +101,6 @@ export function mountContactWidget(rawCfg, options) {
   const launcherCfg = { ...DEFAULT_LAUNCHER, ...(cw.launcher || {}) };
   const defaults = { ...DEFAULT_CHANNEL_STYLE, ...(cw.channelDefaults || {}) };
   const animation = { ...DEFAULT_ANIMATION, ...(cw.animation || {}) };
-  const mobile = { ...DEFAULT_MOBILE, ...(cw.mobile || {}) };
   const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const motionEnabled = animation.enabled && !reduceMotion;
   const resolveAsset = value => { if (!value || typeof value !== 'string') return ''; try { const u = new URL(value, apiBase + '/'); return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password ? u.href : ''; } catch { return ''; } };
@@ -122,7 +139,7 @@ export function mountContactWidget(rawCfg, options) {
   root.style.setProperty('--cs-hover-scale', String(Number(launcherCfg.hoverScale) || 1.04));
   root.dataset.hoverEffect = launcherCfg.hoverEffect || 'scale'; root.dataset.clickAnimation = String(launcherCfg.clickAnimation !== false);
   root.dataset.openEffect = launcherCfg.openEffect || 'scale'; root.dataset.motion = motionEnabled ? 'on' : 'off';
-  root.dataset.mobileLabels = String(compact && mobile.labelMode === 'show_labels'); root.dataset.mobileMode = compact ? mobile.labelMode : 'desktop';
+  root.dataset.mobileMode = 'icon_only';
   root.style.setProperty('--cs-channel-gap', `${clampInt(defaults.gap, 2, 40, 12)}px`);
 
   const content = `
@@ -233,7 +250,7 @@ export function mountContactWidget(rawCfg, options) {
     const nextCompact = previewCompact !== null ? previewCompact === 'mobile' : window.innerWidth <= 767;
     const changed = nextCompact !== compact;
     compact = nextCompact; device = compact ? 'mobile' : 'desktop';
-    root.dataset.compact = String(compact); root.dataset.mobileLabels = String(compact && mobile.labelMode === 'show_labels'); root.dataset.mobileMode = compact ? mobile.labelMode : 'desktop';
+    root.dataset.compact = String(compact); root.dataset.mobileMode = 'icon_only';
     root.dataset.position = compact ? launcherCfg.cornerMobile : launcherCfg.cornerDesktop;
     root.style.setProperty('--cs-offset-x', `${clampInt(compact ? launcherCfg.offsetMobileX : launcherCfg.offsetDesktopX, 0, 200, compact ? 16 : 32)}px`);
     root.style.setProperty('--cs-offset-y', `${clampInt(compact ? launcherCfg.offsetMobileY : launcherCfg.offsetDesktopY, 0, 200, compact ? 16 : 32)}px`);
@@ -265,22 +282,29 @@ export function mountContactWidget(rawCfg, options) {
       const style = channel.style || {};
       const bg = style.backgroundColor || defaults.backgroundColor, hoverBg = style.hoverBackgroundColor || defaults.hoverBackgroundColor;
       el.style.setProperty('--ch-bg', bg); el.style.setProperty('--ch-hover-bg', hoverBg); el.style.setProperty('--ch-text', style.textColor || defaults.textColor);
+      el.style.setProperty('--ch-icon-color', style.iconColor || style.textColor || defaults.iconColor);
       el.style.setProperty('--ch-size', `${clampInt(style.buttonSize, 32, 96, 56)}px`); el.style.setProperty('--ch-radius', `${clampInt(style.borderRadius, 0, 9999, 9999)}px`);
       el.style.setProperty('--ch-font-size', `${Number(style.fontSize) || 13.5}px`); el.style.setProperty('--ch-weight', String(clampInt(style.fontWeight, 400, 800, 600)));
-      el.style.setProperty('--ch-logo-size', `${clampInt(channel.icon?.size ?? style.logoSize, 12, 64, 26)}px`); el.style.setProperty('--ch-logo-padding', `${clampInt(channel.icon?.padding ?? style.logoPadding, 0, 28, 8)}px`);
+      el.style.setProperty('--ch-logo-size', `${clampInt(channel.icon?.size ?? style.logoSize, 12, 64, 30)}px`); el.style.setProperty('--ch-logo-padding', `${clampInt(channel.icon?.padding ?? style.logoPadding, 0, 28, 8)}px`);
+      el.style.setProperty('--ch-label-pad-x', `${clampInt(style.labelPaddingX, 4, 48, 16)}px`);
       el.style.setProperty('--ch-shadow', SHADOWS[style.shadow] || SHADOWS.soft); el.dataset.hoverEffect = style.hoverEffect || 'expand';
       const iconUrl = resolveAsset(channel.icon?.url || '');
-      if (iconUrl) el.style.setProperty('--ch-image', `url("${iconUrl.replace(/"/g, '%22')}")`);
+      if (iconUrl) {
+        const cssUrl = `url("${iconUrl.replace(/"/g, '%22')}")`;
+        el.style.setProperty('--ch-image', cssUrl); el.style.setProperty('--ch-icon-url', cssUrl);
+      }
       const iconWrap = document.createElement('span'); iconWrap.className = 'cs-channel-icon';
-      if (iconUrl) { const img = document.createElement('img'); img.src = iconUrl; img.alt = ''; img.draggable = false; iconWrap.append(img); } else iconWrap.innerHTML = icon(channel.icon?.icon || 'link', clampInt(channel.icon?.size ?? style.logoSize, 12, 64, 26));
+      if (iconUrl && channel.icon?.colorMode === 'monochrome') {
+        const mask = document.createElement('span'); mask.className = 'cs-channel-icon-mask'; mask.setAttribute('aria-hidden', 'true'); iconWrap.append(mask);
+      } else if (iconUrl) {
+        const img = document.createElement('img'); img.src = iconUrl; img.alt = ''; img.draggable = false; img.decoding = 'async'; iconWrap.append(img);
+      } else iconWrap.innerHTML = icon(channel.icon?.icon || 'link', clampInt(channel.icon?.size ?? style.logoSize, 12, 64, 30));
       const label = document.createElement('span'); label.className = 'cs-channel-label'; label.textContent = String(channel.label || channel.name || 'Liên hệ').slice(0, 120);
       el.append(iconWrap, label);
       // Thứ tự animation từ dưới lên: kênh cuối (gần launcher nhất) xuất hiện trước.
       el.style.setProperty('--ch-delay', `${(motionEnabled ? Math.max(0, channels.length - 1 - index) * 35 : 0)}ms`);
-      const isTapReveal = compact && mobile.labelMode === 'tap_to_reveal';
       el.addEventListener('click', event => {
         if (preview) { event.preventDefault(); channelClick(channel); return; }
-        if (!isAi && isTapReveal && el.dataset.revealed !== 'true') { event.preventDefault(); event.stopPropagation(); el.dataset.revealed = 'true'; el.classList.add('cs-revealed'); return; }
         channelClick(channel);
       });
       channelListEl.append(el);
@@ -312,7 +336,6 @@ export function mountContactWidget(rawCfg, options) {
     if (collapseTimer) { clearTimeout(collapseTimer); collapseTimer = null; }
     if (root.dataset.menu !== 'true') return;
     state.menuOpen = false; root.dataset.menu = 'false'; renderLauncherVisual();
-    for (const el of channelListEl.querySelectorAll('.cs-revealed')) { el.classList.remove('cs-revealed'); delete el.dataset.revealed; }
     if (restoreFocus) { try { launcher.focus({ preventScroll: true }); } catch {} }
   }
   function openChat(source = 'user') {
