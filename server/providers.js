@@ -3,6 +3,7 @@ import { decryptSecret } from './crypto.js';
 import { ApiError, sanitizeErrorMessage } from './security.js';
 import { resolveFetchTarget } from './crawler.js';
 import { anthropicPromptCacheSystem, normalizeAnthropicUsage, normalizeOpenAiUsage } from './prompt-cache.js';
+import { costFromPricing, findPricingRow } from './pricing.js';
 
 export class ProviderError extends Error {
   constructor(code, message, { status = 0, retryable = false } = {}) {
@@ -14,6 +15,10 @@ export class ProviderError extends Error {
 }
 
 const OPENAI_TYPES = new Set(['deepseek', 'openai', 'gemini', 'custom']);
+// DeepSeek V4.1 Flash defaults to thinking mode. Chat Studio's previous default
+// (deepseek-chat) was the non-thinking mode, so keep that behaviour when the new
+// documented Flash model is selected on the official DeepSeek provider type.
+const DEEPSEEK_NON_THINKING_MODELS = new Set(['deepseek-flash']);
 
 function trimSlash(value) { return String(value || '').replace(/\/+$/, ''); }
 
@@ -149,7 +154,11 @@ function anthropicMessages(messages) {
 
 async function openAiLike(provider, options, streaming) {
   const { model, messages, temperature, maxTokens, timeoutMs } = options;
-  const baseBody = { model, messages: normalizeMessages(messages), temperature, max_tokens: maxTokens };
+  const baseBody = {
+    model, messages: normalizeMessages(messages), temperature, max_tokens: maxTokens,
+    ...(provider.type === 'deepseek' && DEEPSEEK_NON_THINKING_MODELS.has(String(model || '').toLowerCase())
+      ? { thinking: { type: 'disabled' } } : {})
+  };
   const execute = async withUsageOption => {
     const body = streaming
       ? { ...baseBody, stream: true, ...(withUsageOption ? { stream_options: { include_usage: true } } : {}) }
@@ -170,12 +179,15 @@ async function openAiLike(provider, options, streaming) {
     if (!content) throw new ProviderError('EMPTY_RESPONSE', 'Nhà cung cấp AI không trả về nội dung.');
     return {
       content,
-      ...normalizeOpenAiUsage(data?.usage)
+      ...normalizeOpenAiUsage(data?.usage),
+      reportedModel: typeof data?.model === 'string' ? data.model.slice(0, 120) : null
     };
   }
   let content = '';
+  let reportedModel = null;
   let usageTotals = normalizeOpenAiUsage(null);
   await readSse(response, async data => {
+    if (typeof data?.model === 'string') reportedModel = data.model.slice(0, 120);
     const delta = data?.choices?.[0]?.delta?.content;
     if (typeof delta === 'string' && delta) {
       content += delta;
@@ -189,7 +201,7 @@ async function openAiLike(provider, options, streaming) {
     if (data?.usage) usageTotals = normalizeOpenAiUsage(data.usage);
   });
   if (!content.trim()) throw new ProviderError('EMPTY_RESPONSE', 'Nhà cung cấp AI không trả về nội dung.');
-  return { content, ...usageTotals };
+  return { content, ...usageTotals, reportedModel };
 }
 
 async function anthropic(provider, options, streaming) {
@@ -216,10 +228,12 @@ async function anthropic(provider, options, streaming) {
     if (!content) throw new ProviderError('EMPTY_RESPONSE', 'Anthropic không trả về nội dung.');
     return {
       content,
-      ...normalizeAnthropicUsage(data?.usage)
+      ...normalizeAnthropicUsage(data?.usage),
+      reportedModel: typeof data?.model === 'string' ? data.model.slice(0, 120) : null
     };
   }
   let content = '';
+  let reportedModel = null;
   let rawUsage = {};
   const mergeUsage = usage => {
     if (!usage || typeof usage !== 'object') return;
@@ -229,6 +243,7 @@ async function anthropic(provider, options, streaming) {
   };
   await readSse(response, async data => {
     if (data?.type === 'message_start') {
+      if (typeof data.message?.model === 'string') reportedModel = data.message.model.slice(0, 120);
       mergeUsage(data.message?.usage);
     } else if (data?.type === 'content_block_delta' && data?.delta?.type === 'text_delta' && data.delta.text) {
       content += data.delta.text;
@@ -240,7 +255,7 @@ async function anthropic(provider, options, streaming) {
     }
   });
   if (!content.trim()) throw new ProviderError('EMPTY_RESPONSE', 'Anthropic không trả về nội dung.');
-  return { content, ...normalizeAnthropicUsage(rawUsage) };
+  return { content, ...normalizeAnthropicUsage(rawUsage), reportedModel };
 }
 
 export async function callProvider(provider, options) {
@@ -281,13 +296,13 @@ export function resolveProviderForConfig(botId, configValue) {
   };
 }
 
-export function estimateCost(model, inputTokens, outputTokens) {
+export function estimateCost(model, inputTokens, outputTokens, { cachedInputTokens = 0, at = new Date() } = {}) {
   if (!Number.isFinite(inputTokens) && !Number.isFinite(outputTokens)) return null;
-  const key = String(model || '').toLowerCase();
-  const rows = db.prepare('SELECT model_pattern, input_per_million, output_per_million FROM model_pricing').all();
-  const matches = rows.filter(row => key === row.model_pattern.toLowerCase() || key.startsWith(row.model_pattern.toLowerCase()))
-    .sort((a, b) => b.model_pattern.length - a.model_pattern.length);
-  if (!matches.length) return null;
-  const price = matches[0];
-  return ((Number(inputTokens) || 0) * price.input_per_million + (Number(outputTokens) || 0) * price.output_per_million) / 1_000_000;
+  const rows = db.prepare(`SELECT model_pattern AS modelPattern, input_per_million AS inputPerMillion, output_per_million AS outputPerMillion,
+    cached_input_per_million AS cachedInputPerMillion, offpeak_input_per_million AS offpeakInputPerMillion,
+    offpeak_cached_input_per_million AS offpeakCachedInputPerMillion, offpeak_output_per_million AS offpeakOutputPerMillion
+    FROM model_pricing`).all();
+  const price = findPricingRow(rows, model);
+  if (!price) return null;
+  return costFromPricing(price, { model, inputTokens, outputTokens, cachedInputTokens, at });
 }

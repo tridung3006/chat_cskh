@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { config, defaultPricing } from './config.js';
 import { hashPassword, newId } from './crypto.js';
+import { costFromPricing } from './pricing.js';
 
 fs.mkdirSync(config.dataDir, { recursive: true });
 export const db = new DatabaseSync(config.dbFile);
@@ -202,6 +203,7 @@ CREATE TABLE IF NOT EXISTS messages (
   latency_ms INTEGER,
   provider TEXT,
   model TEXT,
+  reported_model TEXT,
   cost_usd REAL,
   retrieval_miss INTEGER NOT NULL DEFAULT 0,
   error_code TEXT,
@@ -230,6 +232,7 @@ CREATE TABLE IF NOT EXISTS usage_logs (
   message_id TEXT,
   provider TEXT,
   model TEXT,
+  reported_model TEXT,
   input_tokens INTEGER,
   output_tokens INTEGER,
   latency_ms INTEGER,
@@ -249,10 +252,12 @@ CREATE INDEX IF NOT EXISTS idx_usage_bot_time ON usage_logs(bot_id, created_at D
 CREATE TABLE IF NOT EXISTS ai_answer_cache (
   cache_key TEXT PRIMARY KEY,
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  question TEXT NOT NULL DEFAULT '',
   answer TEXT NOT NULL,
   sources_json TEXT NOT NULL DEFAULT '[]',
   provider TEXT,
   model TEXT,
+  reported_model TEXT,
   input_tokens INTEGER,
   output_tokens INTEGER,
   cost_usd REAL,
@@ -298,6 +303,10 @@ CREATE TABLE IF NOT EXISTS model_pricing (
   model_pattern TEXT PRIMARY KEY,
   input_per_million REAL NOT NULL,
   output_per_million REAL NOT NULL,
+  cached_input_per_million REAL,
+  offpeak_input_per_million REAL,
+  offpeak_cached_input_per_million REAL,
+  offpeak_output_per_million REAL,
   updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS rate_limits (
@@ -319,8 +328,16 @@ const ensureColumn = (table, column, definition) => {
 };
 ensureColumn('messages', 'cache_hit', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('messages', 'cached_input_tokens', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('messages', 'reported_model', 'TEXT');
 ensureColumn('usage_logs', 'cached_input_tokens', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('usage_logs', 'cache_creation_input_tokens', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('usage_logs', 'reported_model', 'TEXT');
+ensureColumn('ai_answer_cache', 'question', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('ai_answer_cache', 'reported_model', 'TEXT');
+ensureColumn('model_pricing', 'cached_input_per_million', 'REAL');
+ensureColumn('model_pricing', 'offpeak_input_per_million', 'REAL');
+ensureColumn('model_pricing', 'offpeak_cached_input_per_million', 'REAL');
+ensureColumn('model_pricing', 'offpeak_output_per_million', 'REAL');
 
 export const nowIso = () => new Date().toISOString();
 
@@ -359,6 +376,91 @@ export function audit({ userId = null, botId = null, action, entityType = null, 
     .run(userId, botId, action, entityType, entityId, details ? JSON.stringify(details) : null, ip, nowIso());
 }
 
+const PRICING_DEFAULTS_VERSION = 2;
+const OLD_DEFAULT_DEEPSEEK_PRICING = [
+  { modelPattern: 'deepseek-chat', inputPerMillion: 0.27, outputPerMillion: 1.10 },
+  { modelPattern: 'deepseek-reasoner', inputPerMillion: 0.55, outputPerMillion: 2.19 }
+];
+
+function insertDefaultPricing(row, t) {
+  db.prepare(`INSERT INTO model_pricing(model_pattern, input_per_million, output_per_million,
+    cached_input_per_million, offpeak_input_per_million, offpeak_cached_input_per_million, offpeak_output_per_million, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(row.modelPattern, row.inputPerMillion, row.outputPerMillion, row.cachedInputPerMillion ?? null,
+      row.offpeakInputPerMillion ?? null, row.offpeakCachedInputPerMillion ?? null, row.offpeakOutputPerMillion ?? null, t);
+}
+
+function repairLegacyDeepSeekCosts(migratedPatterns) {
+  if (!migratedPatterns.length) return;
+  const updateLog = db.prepare('UPDATE usage_logs SET cost_usd = ? WHERE id = ?');
+  const updateMessage = db.prepare('UPDATE messages SET cost_usd = ? WHERE id = ? AND bot_id = ?');
+  const updateCache = db.prepare('UPDATE ai_answer_cache SET cost_usd = ? WHERE cache_key = ?');
+  for (const pattern of migratedPatterns) {
+      const legacyPrice = OLD_DEFAULT_DEEPSEEK_PRICING.find(row => row.modelPattern === pattern);
+      const newPrice = defaultPricing.find(row => row.modelPattern === pattern);
+      if (!legacyPrice || !newPrice) continue;
+      const oldCost = (inputTokens, outputTokens) => ((Number(inputTokens) || 0) * legacyPrice.inputPerMillion + (Number(outputTokens) || 0) * legacyPrice.outputPerMillion) / 1_000_000;
+      const logs = db.prepare(`SELECT id, message_id, bot_id, input_tokens, output_tokens, cached_input_tokens, cost_usd, model, created_at
+        FROM usage_logs WHERE lower(model) = ? AND status = 'success' AND cost_usd IS NOT NULL`).all(pattern);
+      for (const log of logs) {
+        if (!Number.isFinite(log.cost_usd) || Math.abs(log.cost_usd - oldCost(log.input_tokens, log.output_tokens)) > 1e-9) continue;
+        const next = costFromPricing(newPrice, {
+          model: log.model, inputTokens: log.input_tokens, outputTokens: log.output_tokens,
+          cachedInputTokens: log.cached_input_tokens || 0, at: log.created_at
+        });
+        if (next === null) continue;
+        updateLog.run(next, log.id);
+        if (log.message_id) updateMessage.run(next, log.message_id, log.bot_id);
+      }
+      const cachedRows = db.prepare('SELECT cache_key, input_tokens, output_tokens, cost_usd, created_at FROM ai_answer_cache WHERE lower(model) = ? AND cost_usd IS NOT NULL').all(pattern);
+      for (const row of cachedRows) {
+        if (!Number.isFinite(row.cost_usd) || Math.abs(row.cost_usd - oldCost(row.input_tokens, row.output_tokens)) > 1e-9) continue;
+        const next = costFromPricing(newPrice, {
+          model: pattern, inputTokens: row.input_tokens, outputTokens: row.output_tokens,
+          cachedInputTokens: 0, at: row.created_at
+        });
+        if (next !== null) updateCache.run(next, row.cache_key);
+      }
+  }
+  audit({ action: 'pricing.defaults_recalculated', entityType: 'settings', entityId: 'model_pricing', details: { patterns: migratedPatterns } });
+}
+
+function migrateDefaultPricing() {
+  const pricingCount = db.prepare('SELECT COUNT(*) AS n FROM model_pricing').get().n;
+  if (!pricingCount) {
+    const t = nowIso();
+    transaction(() => {
+      for (const row of defaultPricing) insertDefaultPricing(row, t);
+      setSetting('pricing_defaults_version', PRICING_DEFAULTS_VERSION);
+    });
+    return;
+  }
+  if (Number(getSetting('pricing_defaults_version', 0) || 0) >= PRICING_DEFAULTS_VERSION) return;
+  const t = nowIso();
+  const migratedPatterns = [];
+  transaction(() => {
+    // Add only newly introduced current DeepSeek models; never re-add a row an admin removed.
+    for (const row of defaultPricing.filter(item => ['deepseek-flash', 'deepseek-v4-pro'].includes(item.modelPattern))) {
+      if (!db.prepare('SELECT 1 FROM model_pricing WHERE model_pattern = ?').get(row.modelPattern)) insertDefaultPricing(row, t);
+    }
+    for (const legacy of OLD_DEFAULT_DEEPSEEK_PRICING) {
+      const existing = db.prepare('SELECT * FROM model_pricing WHERE model_pattern = ?').get(legacy.modelPattern);
+      if (existing && existing.input_per_million === legacy.inputPerMillion && existing.output_per_million === legacy.outputPerMillion
+        && existing.cached_input_per_million == null && existing.offpeak_input_per_million == null
+        && existing.offpeak_cached_input_per_million == null && existing.offpeak_output_per_million == null) {
+        const next = defaultPricing.find(row => row.modelPattern === legacy.modelPattern);
+        db.prepare(`UPDATE model_pricing SET input_per_million = ?, output_per_million = ?, cached_input_per_million = ?,
+          offpeak_input_per_million = ?, offpeak_cached_input_per_million = ?, offpeak_output_per_million = ?, updated_at = ? WHERE model_pattern = ?`)
+          .run(next.inputPerMillion, next.outputPerMillion, next.cachedInputPerMillion ?? null,
+            next.offpeakInputPerMillion ?? null, next.offpeakCachedInputPerMillion ?? null, next.offpeakOutputPerMillion ?? null, t, legacy.modelPattern);
+        migratedPatterns.push(legacy.modelPattern);
+      }
+    }
+    repairLegacyDeepSeekCosts(migratedPatterns);
+    setSetting('pricing_defaults_version', PRICING_DEFAULTS_VERSION);
+  });
+}
+
 export function initializeDatabase({ quiet = false } = {}) {
   if (!getSetting('workspace')) {
     setSetting('workspace', {
@@ -367,11 +469,7 @@ export function initializeDatabase({ quiet = false } = {}) {
       retentionDays: config.defaultRetentionDays
     });
   }
-  const pricingCount = db.prepare('SELECT COUNT(*) AS n FROM model_pricing').get().n;
-  if (!pricingCount) {
-    const insert = db.prepare('INSERT OR IGNORE INTO model_pricing(model_pattern, input_per_million, output_per_million, updated_at) VALUES (?, ?, ?, ?)');
-    for (const [model, input, output] of defaultPricing) insert.run(model, input, output, nowIso());
-  }
+  migrateDefaultPricing();
   const userCount = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
   if (!userCount && config.adminEmail && config.adminPassword) {
     if (config.adminPassword.length < 8) throw new Error('ADMIN_PASSWORD phải dài ít nhất 8 ký tự.');

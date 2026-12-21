@@ -37,6 +37,7 @@ export function AIConfig() {
   const blocker = useUnsavedChanges(dirty);
   useEffect(() => { setDraft(structuredClone(bot.draftConfig)); setSavedString(JSON.stringify(bot.draftConfig)); setWantOwnKey(Boolean(bot.draftConfig.ai.keyId)); setNewKey(''); setTestResult(null); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [bot.id]);
   const selectedProvider = providers.find(provider => provider.id === draft.ai.providerId);
+  const deprecatedDeepseekAlias = ['deepseek-chat', 'deepseek-reasoner'].includes(draft.ai.model.trim().toLowerCase());
   const updateAi = (patch: Partial<BotConfig['ai']>) => setDraft(prev => ({ ...prev, ai: { ...prev.ai, ...patch } }));
   const updateInst = (patch: Partial<BotConfig['instructions']>) => setDraft(prev => ({ ...prev, instructions: { ...prev.instructions, ...patch } }));
   const updateConv = (patch: Partial<BotConfig['conversation']>) => setDraft(prev => ({ ...prev, conversation: { ...prev.conversation, ...patch } }));
@@ -136,9 +137,10 @@ export function AIConfig() {
                   </select>
                 </Field>
                 <Field label="Model" htmlFor="ai-model" hint={selectedProvider ? `Gợi ý: ${selectedProvider.defaultModel || 'tùy chỉnh'}. Tên model phải đúng với nhà cung cấp.` : 'Chọn nhà cung cấp hoặc nhập tên model tùy chỉnh.'}>
-                  <input id="ai-model" className="input" value={draft.ai.model} onChange={event => updateAi({ model: event.target.value })} placeholder={selectedProvider?.defaultModel || 'Ví dụ: deepseek-chat'} autoComplete="off" spellCheck={false} />
+                  <input id="ai-model" className="input" value={draft.ai.model} onChange={event => updateAi({ model: event.target.value })} placeholder={selectedProvider?.defaultModel || 'Ví dụ: deepseek-flash'} autoComplete="off" spellCheck={false} />
                 </Field>
               </div>
+              {deprecatedDeepseekAlias && <div className="notice warning"><AlertCircle size={15} aria-hidden /><span><strong>DeepSeek alias cũ:</strong> <code>{draft.ai.model}</code> đã ngừng theo changelog DeepSeek 24/07/2026. Tài liệu hiện hành dùng <code>deepseek-flash</code> (DeepSeek-V4.1-Flash-1214) hoặc <code>deepseek-v4-pro</code>. Hãy đổi model, lưu nháp và publish để widget dùng đúng tên; sau đó kiểm tra “Provider báo” trong hội thoại để xác nhận model thực tế. Với nhà cung cấp loại DeepSeek, Chat Studio tự gửi <code>thinking: disabled</code> khi chọn <code>deepseek-flash</code> để giữ hành vi non-thinking như alias cũ; model khác giữ mặc định provider. <Link className="text-link" to="/settings?section=pricing">Xem bảng giá</Link>.</span></div>}
               {providers.length === 0 && <div className="notice warning"><AlertCircle size={15} aria-hidden /><span>Chưa có nhà cung cấp AI nào. <Link className="text-link" to="/settings?section=providers">Thêm nhà cung cấp trong Cài đặt</Link> trước khi publish.</span></div>}
             </div>
           </section>

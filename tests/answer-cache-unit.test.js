@@ -102,3 +102,32 @@ test('Anthropic call sends explicit prompt-cache breakpoint on stable block and 
     assert.equal(JSON.stringify(captured[1].body).includes('cache_control'), false);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('estimateCost uses stored DeepSeek Flash rates with cached input and UTC peak/off-peak', () => {
+  const offpeak = providers.estimateCost('deepseek-flash', 8633, 76, { cachedInputTokens: 0, at: '2026-12-21T12:26:00Z' });
+  assert.ok(Math.abs(offpeak - 0.00134055) < 1e-12, `expected 0.00134055, got ${offpeak}`);
+  const peakCached = providers.estimateCost('deepseek-flash', 1_000_000, 100_000, { cachedInputTokens: 300_000, at: '2026-12-21T02:00:00Z' });
+  assert.ok(Math.abs(peakCached - 0.3318) < 1e-12, `expected 0.3318, got ${peakCached}`);
+  const pro = providers.estimateCost('deepseek-v4-pro', 1_000_000, 100_000, { cachedInputTokens: 300_000, at: '2026-12-21T12:00:00Z' });
+  assert.ok(Math.abs(pro - 0.6666) < 1e-12, `expected 0.6666, got ${pro}`);
+  assert.equal(providers.estimateCost('model-with-no-price', 10, 2, { cachedInputTokens: 0, at: '2026-12-21T02:00:00Z' }), null);
+});
+
+test('official DeepSeek deepseek-flash keeps the old chat non-thinking behaviour; other models/providers are not sent unknown flags', async () => {
+  const originalFetch = globalThis.fetch;
+  const bodies = [];
+  try {
+    globalThis.fetch = async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ model: 'deepseek-flash', choices: [{ message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 10, completion_tokens: 2 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const options = (model) => ({ model, messages: [{ role: 'user', content: 'hello' }], temperature: 0.2, maxTokens: 100, timeoutMs: 2000 });
+    await providers.callProvider({ type: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'probe-key' }, options('deepseek-flash'));
+    assert.deepEqual(bodies[0].thinking, { type: 'disabled' }, 'new official Flash model preserves previous deepseek-chat non-thinking behaviour');
+    await providers.callProvider({ type: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', apiKey: 'probe-key' }, options('deepseek-v4-pro'));
+    assert.equal('thinking' in bodies[1], false, 'Pro keeps the provider default; no unsolicited flag');
+    await providers.callProvider({ type: 'custom', baseUrl: 'https://proxy.example/v1', apiKey: 'probe-key' }, options('deepseek-flash'));
+    assert.equal('thinking' in bodies[2], false, 'custom OpenAI-compatible endpoints may reject unknown DeepSeek parameters');
+    assert.equal('thinking' in bodies[0], true);
+  } finally { globalThis.fetch = originalFetch; }
+});

@@ -58,22 +58,22 @@ export function getConversationHistory(conversationId, beforeMessageId, limit) {
   return rows.reverse();
 }
 
-export function insertMessage({ botId, conversationId, role, content, parentMessageId = null, sources = null, inputTokens = null, outputTokens = null, latencyMs = null, provider = null, model = null, costUsd = null, retrievalMiss = false, errorCode = null, errorMessage = null, cacheHit = false, cachedInputTokens = 0 }) {
+export function insertMessage({ botId, conversationId, role, content, parentMessageId = null, sources = null, inputTokens = null, outputTokens = null, latencyMs = null, provider = null, model = null, reportedModel = null, costUsd = null, retrievalMiss = false, errorCode = null, errorMessage = null, cacheHit = false, cachedInputTokens = 0 }) {
   const id = newId();
   const t = nowIso();
   transaction(() => {
-    db.prepare(`INSERT INTO messages(id, bot_id, conversation_id, role, content, parent_message_id, sources_json, input_tokens, output_tokens, latency_ms, provider, model, cost_usd, retrieval_miss, error_code, error_message, cache_hit, cached_input_tokens, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, botId, conversationId, role, content, parentMessageId, sources ? JSON.stringify(sources) : null, inputTokens, outputTokens, latencyMs, provider, model, costUsd, retrievalMiss ? 1 : 0, errorCode, errorMessage, cacheHit ? 1 : 0, cachedInputTokens || 0, t);
+    db.prepare(`INSERT INTO messages(id, bot_id, conversation_id, role, content, parent_message_id, sources_json, input_tokens, output_tokens, latency_ms, provider, model, reported_model, cost_usd, retrieval_miss, error_code, error_message, cache_hit, cached_input_tokens, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, botId, conversationId, role, content, parentMessageId, sources ? JSON.stringify(sources) : null, inputTokens, outputTokens, latencyMs, provider, model, reportedModel || null, costUsd, retrievalMiss ? 1 : 0, errorCode, errorMessage, cacheHit ? 1 : 0, cachedInputTokens || 0, t);
     db.prepare(`UPDATE conversations SET message_count = message_count + 1, last_message_at = ? WHERE id = ? AND bot_id = ?`).run(t, conversationId, botId);
   });
   return { id, createdAt: t };
 }
 
-function logUsage({ botId, conversationId, messageId, provider, model, inputTokens, outputTokens, latencyMs, costUsd, status, errorCode, errorMessage, isPlayground, cachedInputTokens = 0, cacheCreationInputTokens = 0 }) {
-  db.prepare(`INSERT INTO usage_logs(id, bot_id, conversation_id, message_id, provider, model, input_tokens, output_tokens, latency_ms, cost_usd, status, error_code, error_message, is_playground, cached_input_tokens, cache_creation_input_tokens, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(newId(), botId, conversationId || null, messageId || null, provider || null, model || null, inputTokens, outputTokens, latencyMs, costUsd, status, errorCode || null, errorMessage || null, isPlayground ? 1 : 0, cachedInputTokens || 0, cacheCreationInputTokens || 0, nowIso());
+function logUsage({ botId, conversationId, messageId, provider, model, reportedModel = null, inputTokens, outputTokens, latencyMs, costUsd, status, errorCode, errorMessage, isPlayground, cachedInputTokens = 0, cacheCreationInputTokens = 0 }) {
+  db.prepare(`INSERT INTO usage_logs(id, bot_id, conversation_id, message_id, provider, model, reported_model, input_tokens, output_tokens, latency_ms, cost_usd, status, error_code, error_message, is_playground, cached_input_tokens, cache_creation_input_tokens, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(newId(), botId, conversationId || null, messageId || null, provider || null, model || null, reportedModel || null, inputTokens, outputTokens, latencyMs, costUsd, status, errorCode || null, errorMessage || null, isPlayground ? 1 : 0, cachedInputTokens || 0, cacheCreationInputTokens || 0, nowIso());
 }
 
 function fallbackDetected(answer, fallbackMessage) {
@@ -120,6 +120,7 @@ export async function runModelTurn({
   let outputTokens = null;
   let cachedInputTokens = 0;
   let cacheCreationInputTokens = 0;
+  let reportedModel = null;
   let error = null;
   let cachedHit = null;
   let cacheKey = null;
@@ -136,7 +137,7 @@ export async function runModelTurn({
     cacheEligible = !isPlayground && history.length === 0 && results.length > 0 && answerCacheEnabled();
     if (cacheEligible) {
       cacheKey = buildAnswerCacheKey({ bot, configValue, provider, messages });
-      const hit = getCachedAnswer(cacheKey);
+      const hit = getCachedAnswer(cacheKey, question);
       if (hit) {
         cachedHit = hit;
         answer = hit.answer;
@@ -160,6 +161,7 @@ export async function runModelTurn({
       outputTokens = result.outputTokens;
       cachedInputTokens = result.cachedInputTokens || 0;
       cacheCreationInputTokens = result.cacheCreationInputTokens || 0;
+      reportedModel = result.reportedModel || null;
     }
   } catch (caught) {
     error = caught instanceof ProviderError ? caught : new ProviderError('AI_ERROR', sanitizeErrorMessage(caught?.message || 'AI error', 300));
@@ -171,23 +173,25 @@ export async function runModelTurn({
     const storedSources = Array.isArray(sourcesForMessage) && sourcesForMessage.length ? sourcesForMessage : (cachedHit.sources || []);
     const cacheProvider = cachedHit.provider || providerInfo?.type || null;
     const cacheModel = cachedHit.model || ai.model || null;
+    const cachedReportedModel = cachedHit.reportedModel || null;
     let messageId = null;
     if (persist) {
       const message = insertMessage({
         botId: bot.id, conversationId, role: 'assistant', content: cachedHit.answer, parentMessageId: userMessageId,
         sources: storedSources, inputTokens: 0, outputTokens: 0, latencyMs,
-        provider: cacheProvider, model: cacheModel, costUsd: 0, retrievalMiss: false, cacheHit: true
+        provider: cacheProvider, model: cacheModel, reportedModel: cachedReportedModel, costUsd: 0, retrievalMiss: false, cacheHit: true
       });
       messageId = message.id;
     }
     return {
       ok: true, answer: cachedHit.answer, answerWasStreamed: Boolean(onToken), sources: storedSources, latencyMs,
       provider: cacheProvider, providerName: providerInfo?.name || null, model: cacheModel, inputTokens: 0, outputTokens: 0,
-      costUsd: 0, messageId, unanswered: false, cacheHit: true, cachedInputTokens: 0, cacheCreationInputTokens: 0
+      costUsd: 0, messageId, unanswered: false, cacheHit: true, cachedInputTokens: 0, cacheCreationInputTokens: 0,
+      reportedModel: cachedReportedModel
     };
   }
 
-  const costUsd = error ? null : estimateCost(ai.model, inputTokens ?? 0, outputTokens ?? 0);
+  const costUsd = error ? null : estimateCost(ai.model, inputTokens ?? 0, outputTokens ?? 0, { cachedInputTokens, at: new Date(started) });
   const fallbackMessage = configValue.conversation.fallbackMessage;
   let unanswered = fallbackDetected(answer, fallbackMessage);
   if (unanswered) answer = fallbackMessage;
@@ -198,7 +202,7 @@ export async function runModelTurn({
     if (persist) {
       const message = insertMessage({
         botId: bot.id, conversationId, role: 'assistant', content: '', parentMessageId: userMessageId,
-        latencyMs, provider: providerInfo?.type || null, model: ai.model || null,
+        latencyMs, provider: providerInfo?.type || null, model: ai.model || null, reportedModel,
         errorCode: friendly.code, errorMessage: friendly.message, cachedInputTokens
       });
       messageId = message.id;
@@ -210,7 +214,7 @@ export async function runModelTurn({
     });
     return {
       ok: false, error: friendly, latencyMs, provider: providerInfo?.type || null, providerName: providerInfo?.name || null,
-      model: ai.model || '', inputTokens: null, outputTokens: null, costUsd: null, messageId, sources: sourcesForMessage || [], unanswered: false,
+      model: ai.model || '', reportedModel: null, inputTokens: null, outputTokens: null, costUsd: null, messageId, sources: sourcesForMessage || [], unanswered: false,
       cacheHit: false, cachedInputTokens: null, cacheCreationInputTokens: null
     };
   }
@@ -219,26 +223,26 @@ export async function runModelTurn({
   let messageId = null;
   if (persist) {
     const message = insertMessage({
-      botId: bot.id, conversationId, role: 'assistant', content: answer, parentMessageId: userMessageId,
-      sources: storedSources, inputTokens, outputTokens, latencyMs,
-      provider: providerInfo?.type || null, model: ai.model || null, costUsd: costUsd ?? null, retrievalMiss: unanswered,
+        botId: bot.id, conversationId, role: 'assistant', content: answer, parentMessageId: userMessageId,
+        sources: storedSources, inputTokens, outputTokens, latencyMs,
+        provider: providerInfo?.type || null, model: ai.model || null, reportedModel, costUsd: costUsd ?? null, retrievalMiss: unanswered,
       cachedInputTokens
     });
     messageId = message.id;
   }
   logUsage({
-    botId: bot.id, conversationId, messageId, provider: providerInfo?.type || null, model: ai.model || null,
+    botId: bot.id, conversationId, messageId, provider: providerInfo?.type || null, model: ai.model || null, reportedModel,
     inputTokens, outputTokens, latencyMs, costUsd: costUsd ?? null, status: 'success', isPlayground, cachedInputTokens, cacheCreationInputTokens
   });
   if (cacheEligible && cacheKey && !unanswered) {
     storeCachedAnswer({
-      cacheKey, botId: bot.id, answer, sources: storedSources, provider: providerInfo?.type || '',
-      model: ai.model || '', inputTokens, outputTokens, costUsd: costUsd ?? null
+      cacheKey, botId: bot.id, question, answer, sources: storedSources, provider: providerInfo?.type || '',
+      model: ai.model || '', reportedModel, inputTokens, outputTokens, costUsd: costUsd ?? null
     });
   }
   return {
     ok: true, answer, answerWasStreamed: Boolean(onToken), sources: storedSources, latencyMs,
-    provider: providerInfo?.type || null, providerName: providerInfo?.name || null, model: ai.model, inputTokens, outputTokens,
+    provider: providerInfo?.type || null, providerName: providerInfo?.name || null, model: ai.model, reportedModel, inputTokens, outputTokens,
     costUsd: costUsd ?? null, messageId, unanswered, cacheHit: false, cachedInputTokens, cacheCreationInputTokens
   };
 }

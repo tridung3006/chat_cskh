@@ -75,7 +75,7 @@ function mapMessage(row, feedbackMap) {
   return {
     id: row.id, role: row.role, content: row.content, createdAt: row.created_at, parentMessageId: row.parent_message_id,
     sources: parseJson(row.sources_json, []), inputTokens: row.input_tokens, outputTokens: row.output_tokens,
-    latencyMs: row.latency_ms, provider: row.provider, model: row.model, costUsd: row.cost_usd,
+    latencyMs: row.latency_ms, provider: row.provider, model: row.model, reportedModel: row.reported_model || null, costUsd: row.cost_usd,
     unanswered: Boolean(row.retrieval_miss), errorCode: row.error_code || null, errorMessage: row.error_message || '',
     cacheHit: Boolean(row.cache_hit), cachedInputTokens: Number(row.cached_input_tokens || 0),
     feedback: feedbackMap.get(row.id) || null
@@ -87,8 +87,10 @@ function conversationDetail(row) {
   const feedbackRows = db.prepare('SELECT * FROM feedback WHERE conversation_id = ? AND bot_id = ?').all(row.id, row.bot_id);
   const feedbackMap = new Map(feedbackRows.map(f => [f.message_id, { rating: f.rating, createdAt: f.created_at }]));
   const usage = db.prepare(`SELECT COALESCE(SUM(input_tokens), 0) AS inputTokens, COALESCE(SUM(output_tokens), 0) AS outputTokens,
+      COALESCE(SUM(cached_input_tokens), 0) AS cachedInputTokens, COALESCE(SUM(cache_creation_input_tokens), 0) AS cacheCreationInputTokens,
       COALESCE(SUM(cost_usd), 0) AS costUsd, SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END) AS errors
     FROM usage_logs WHERE conversation_id = ? AND bot_id = ?`).get(row.id, row.bot_id);
+  const answerCacheHits = db.prepare('SELECT COUNT(*) AS n FROM messages WHERE conversation_id = ? AND bot_id = ? AND cache_hit = 1').get(row.id, row.bot_id).n;
   const events = db.prepare('SELECT event_type, metadata_json, created_at FROM analytics_events WHERE conversation_id = ? AND bot_id = ? ORDER BY id DESC LIMIT 30').all(row.id, row.bot_id)
     .map(e => ({ type: e.event_type, metadata: parseJson(e.metadata_json, {}), createdAt: e.created_at }));
   return {
@@ -96,7 +98,9 @@ function conversationDetail(row) {
     startedAt: row.started_at, lastMessageAt: row.last_message_at, messageCount: row.message_count,
     pageUrl: row.page_url || '', websiteUrl: row.website_url || row.website_url || '', visitorId: row.visitor_id || '',
     messages: messages.map(m => mapMessage(m, feedbackMap)),
-    usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, costUsd: usage.costUsd, errors: usage.errors || 0 },
+    usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, cachedInputTokens: usage.cachedInputTokens || 0,
+      cacheCreationInputTokens: usage.cacheCreationInputTokens || 0, costUsd: usage.costUsd, errors: usage.errors || 0,
+      answerCacheHits: answerCacheHits || 0 },
     events
   };
 }
