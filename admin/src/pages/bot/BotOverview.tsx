@@ -93,6 +93,7 @@ export function BotOverview() {
           <div className="panel-head"><div><h2 className="section-title">Thông tin cấu hình</h2><p className="section-desc">Các giá trị đang được lưu cho chatbot này.</p></div><Link to={`/bots/${bot.id}/settings`} className="small accent-text">Thiết lập</Link></div>
           <div className="panel-pad" style={{ paddingTop: 10 }}>
             <dl className="kv"><dt>Nhà cung cấp / model</dt><dd>{bot.providerName || 'Chưa có'} · {bot.draftConfig.ai.model || '—'}</dd></dl>
+            <dl className="kv"><dt>Cache AI</dt><dd><Link to={`/bots/${bot.id}/cache`} className="text-link">Xem trạng thái &amp; từng mục cache →</Link></dd></dl>
             <dl className="kv"><dt>Knowledge Base</dt><dd>{formatNumber(bot.knowledge.chunkCount)} đoạn · {bot.knowledge.enabledCount}/{bot.knowledge.sourceCount} nguồn bật</dd></dl>
             <dl className="kv"><dt>Giới hạn tháng</dt><dd>{bot.monthlyRequestLimit > 0 ? `${formatNumber(bot.monthlyRequestLimit)} lượt` : 'Không giới hạn'} · {bot.monthlyBudgetUsd > 0 ? `$${bot.monthlyBudgetUsd}` : 'Không giới hạn ngân sách'}</dd></dl>
             <dl className="kv"><dt>Lưu lịch sử hội thoại</dt><dd>{formatNumber(bot.retentionDays)} ngày</dd></dl>

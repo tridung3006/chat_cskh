@@ -55,14 +55,15 @@ async function startMockProvider() {
     const lastUser = [...body.messages].reverse().find(message => message.role === 'user')?.content || '';
     const answer = mock.forceAnswer || `MOCK-CACHE-ANSWER #${mock.sequence} cho: ${String(lastUser).slice(0, 160)}`;
     const usage = { prompt_tokens: 123, completion_tokens: 45, total_tokens: 168, prompt_tokens_details: { cached_tokens: 80 } };
+    const reportedModel = 'mock-reported-model-v1';
     if (body.stream) {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
-      for (const part of answer.match(/.{1,20}/gs) || [answer]) res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: part } }] })}\n\n`);
+      for (const part of answer.match(/.{1,20}/gs) || [answer]) res.write(`data: ${JSON.stringify({ model: reportedModel, choices: [{ delta: { content: part } }] })}\n\n`);
       if (body.stream_options?.include_usage) res.write(`data: ${JSON.stringify({ choices: [], usage })}\n\n`);
       res.write('data: [DONE]\n\n'); res.end();
     } else {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: answer } }], usage }));
+      res.end(JSON.stringify({ model: reportedModel, choices: [{ message: { role: 'assistant', content: answer } }], usage }));
     }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -107,11 +108,18 @@ async function setupFixture(env, { faqs }) {
   const server = await startServer({ ...env, DATA_DIR: dataDir, ENCRYPTION_KEY, ADMIN_EMAIL: 'owner@cache.test', ADMIN_PASSWORD: 'CacheOwner-2026!', NODE_ENV: 'test', COOKIE_SECURE: 'false', ALLOW_LOCAL_URLS: 'true', AUTO_MIGRATE_LEGACY: 'false', LOGIN_LIMIT_EMAIL: '1000', LOGIN_LIMIT_IP: '5000', CHAT_LIMIT_SESSION_PER_MINUTE: '1000', CHAT_LIMIT_IP_PER_MINUTE: '5000', CHAT_LIMIT_BOT_PER_MINUTE: '5000' }, port, base);
   const owner = new Client(base);
   assert.equal((await owner.post('/api/auth/login', { email: 'owner@cache.test', password: 'CacheOwner-2026!' })).status, 200, 'admin login');
+  const providerDefaults = await owner.get('/api/providers');
+  assert.equal(providerDefaults.data.defaults.deepseek.model, 'deepseek-flash', 'new DeepSeek defaults no longer suggest the retired deepseek-chat alias');
   const provider = (await owner.post('/api/providers', { name: 'Mock Cache AI', type: 'custom', baseUrl: mock.url, apiKey: 'cache-test-provider-key', defaultModel: 'mock-cache-model' })).data.provider;
   assert.ok(provider?.id, 'error-mock');
   const settings = await owner.get('/api/settings');
-  const pricing = [...settings.data.pricing, { modelPattern: 'mock-cache-model', inputPerMillion: 1, outputPerMillion: 2 }];
+  const defaultFlash = settings.data.pricing.find(row => row.modelPattern === 'deepseek-flash');
+  assert.ok(defaultFlash, 'fresh DB seeds current DeepSeek Flash pricing');
+  assert.deepEqual({ input: defaultFlash.inputPerMillion, cached: defaultFlash.cachedInputPerMillion, offpeakInput: defaultFlash.offpeakInputPerMillion, offpeakCached: defaultFlash.offpeakCachedInputPerMillion, output: defaultFlash.outputPerMillion, offpeakOutput: defaultFlash.offpeakOutputPerMillion }, { input: 0.30, cached: 0.006, offpeakInput: 0.15, offpeakCached: 0.003, output: 1.20, offpeakOutput: 0.60 });
+  const pricing = [...settings.data.pricing, { modelPattern: 'mock-cache-model', inputPerMillion: 1, outputPerMillion: 2, cachedInputPerMillion: 0.1 }];
   assert.equal((await owner.put('/api/settings/pricing', { pricing })).status, 200);
+  assert.equal((await owner.put('/api/settings/pricing', { pricing: [{ modelPattern: 'invalid-cache-price', inputPerMillion: 1, outputPerMillion: 1, cachedInputPerMillion: -1 }] })).status, 400);
+  assert.equal((await owner.put('/api/settings/pricing', { pricing: [{ modelPattern: 'invalid-offpeak-price', inputPerMillion: 1, outputPerMillion: 1, offpeakInputPerMillion: 'not-a-number' }] })).status, 400);
   const created = await owner.post('/api/bots', { name: 'Cache Shop', websiteUrl: origin });
   assert.equal(created.status, 201, created.text);
   const bot = created.data.bot;
@@ -181,7 +189,8 @@ test('AI answer cache + prompt-cache usage: hits, history safety, isolation, inv
       assert.equal(f.mock.requests.length, 1);
       assert.equal(first.data.result.cachedInputTokens, 80, 'provider-reported cached prompt tokens should be preserved');
       assert.equal(first.data.result.inputTokens, 123); assert.equal(first.data.result.outputTokens, 45);
-      assert.ok(first.data.result.costUsd > 0);
+      assert.equal(first.data.result.reportedModel, 'mock-reported-model-v1', 'provider response model is captured separately from the configured alias');
+      assert.ok(Math.abs(first.data.result.costUsd - (43 * 1 + 80 * 0.1 + 45 * 2) / 1_000_000) < 1e-12, 'cost uses cached-input rate for 80 cached tokens and normal rate for other input');
       const answer = first.data.result.answer;
       assert.ok(answer.startsWith('MOCK-CACHE-ANSWER #1'));
       assert.ok(JSON.stringify(f.mock.requests.at(-1).messages).includes('CACHE-FAQ-Q1'));
@@ -192,6 +201,7 @@ test('AI answer cache + prompt-cache usage: hits, history safety, isolation, inv
       const firstDetail = (await f.owner.get(`/api/conversations/${first.data.conversationId}`)).data.conversation;
       const firstAssistant = firstDetail.messages.find(message => message.role === 'assistant');
       assert.equal(firstAssistant.cacheHit, false); assert.equal(firstAssistant.cachedInputTokens, 80, 'provider prompt-cache read is persisted on the message');
+      assert.equal(firstAssistant.reportedModel, 'mock-reported-model-v1');
       assert.equal(firstDetail.usage.inputTokens, 123);
 
       const second = await ask(Q1, 'visitor_cache_second_2');
@@ -199,6 +209,7 @@ test('AI answer cache + prompt-cache usage: hits, history safety, isolation, inv
       assert.equal(second.data.result.cacheHit, true, 'identical first-turn question must hit the answer cache');
       assert.equal(f.mock.requests.length, 1, 'cache hit must not call the AI provider');
       assert.equal(second.data.result.answer, answer);
+      assert.equal(second.data.result.reportedModel, 'mock-reported-model-v1', 'cache-hit message still exposes the provider model that generated it');
       assert.equal(second.data.result.inputTokens, 0); assert.equal(second.data.result.outputTokens, 0); assert.equal(second.data.result.costUsd, 0);
       assert.equal(second.data.result.cachedInputTokens, 0); assert.ok(second.data.result.sources.length >= 1);
       assert.notEqual(second.data.conversationId, first.data.conversationId, 'each visitor still gets an independent conversation + token');
@@ -211,6 +222,17 @@ test('AI answer cache + prompt-cache usage: hits, history safety, isolation, inv
       const analytics = (await f.owner.get(`/api/analytics?botId=${f.bot.id}`)).data.metrics;
       assert.equal(analytics.providerCalls, 1, 'analytics providerCalls counts real provider calls only');
       assert.equal(analytics.inputTokens, 123); assert.equal(analytics.outputTokens, 45);
+      const overview = await f.owner.get(`/api/bots/${f.bot.id}/ai-cache`);
+      assert.equal(overview.status, 200, overview.text);
+      assert.equal(overview.data.answerCacheEnabled, true); assert.equal(overview.data.ttlSeconds, 3600); assert.equal(overview.data.maxEntries, 100); assert.equal(overview.data.promptCacheEnabled, true);
+      assert.equal(overview.data.entries.length, 1); assert.equal(overview.data.entries[0].question, Q1);
+      assert.equal(overview.data.entries[0].hitCount, 1); assert.equal(overview.data.entries[0].model, 'mock-cache-model');
+      assert.equal(overview.data.entries[0].reportedModel, 'mock-reported-model-v1');
+      assert.ok(overview.data.entries[0].answerPreview.startsWith('MOCK-CACHE-ANSWER #1'));
+      assert.equal(overview.data.summary.hits, 1); assert.equal(overview.data.summary.savedInputTokens, 123); assert.equal(overview.data.summary.savedOutputTokens, 45);
+      assert.ok(Math.abs(overview.data.summary.savedCostUsd - first.data.result.costUsd) < 1e-12);
+      assert.equal(overview.data.promptCache.cachedInputTokens, 80, 'one real provider call above reported 80 cached prompt tokens');
+      const unauthorizedOverview = await fetch(`${f.base}/api/bots/${f.bot.id}/ai-cache`); assert.equal(unauthorizedOverview.status, 401);
       const logRow = readDb(f.dbFile, 'SELECT COUNT(*) AS n, COALESCE(SUM(cached_input_tokens),0) AS cached, COALESCE(SUM(cache_creation_input_tokens),0) AS created FROM usage_logs WHERE bot_id = ? AND is_playground = 0', [f.bot.id])[0];
       assert.equal(logRow.n, 1); assert.equal(logRow.cached, 80); assert.equal(logRow.created, 0);
 
@@ -226,6 +248,9 @@ test('AI answer cache + prompt-cache usage: hits, history safety, isolation, inv
       assert.equal(f.mock.requests.length, 2, 'follow-up calls provider with conversation history');
       assert.notEqual(followUp.data.result.answer, answer);
       assert.ok(f.mock.requests.at(-1).messages.length >= 4, 'provider received system + history + new question');
+      const afterFollowUp = await f.owner.get(`/api/bots/${f.bot.id}/ai-cache`);
+      assert.equal(afterFollowUp.data.promptCache.cachedInputTokens, 160, 'follow-up provider call adds its 80 cached prompt tokens; the two answer-cache hits add none');
+      assert.equal(afterFollowUp.data.entries[0].hitCount, 2, 'two cached answers served from the single entry');
     });
 
     await t.test('streaming SSE supports answer-cache hits (single delta/done, zero tokens) and passes provider cached-token usage through', async () => {
@@ -235,6 +260,7 @@ test('AI answer cache + prompt-cache usage: hits, history safety, isolation, inv
       assert.equal(events[0].event, 'start'); assert.ok(events.some(event => event.event === 'delta' && event.data.text.length > 0));
       const firstDone = events.find(event => event.event === 'done');
       assert.ok(firstDone); assert.equal(firstDone.data.cacheHit, false); assert.equal(firstDone.data.usage.cachedInputTokens, 80);
+      assert.equal(firstDone.data.usage.reportedModel, 'mock-reported-model-v1');
       const streamedAnswer = events.filter(event => event.event === 'delta').map(event => event.data.text).join('');
       assert.ok(streamedAnswer.startsWith('MOCK-CACHE-ANSWER')); assert.equal(f.mock.requests.length, 3);
       assert.ok(f.mock.requests.at(-1).stream === true && f.mock.requests.at(-1).stream_options?.include_usage === true);

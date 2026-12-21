@@ -96,6 +96,11 @@ export interface Provider {
 }
 export type ProviderType = 'deepseek' | 'openai' | 'gemini' | 'anthropic' | 'custom';
 export interface ProviderDefaults { label: string; baseUrl: string; model: string; }
+export interface PricingRow {
+  modelPattern: string; inputPerMillion: number; outputPerMillion: number;
+  cachedInputPerMillion: number | null; offpeakInputPerMillion: number | null;
+  offpeakCachedInputPerMillion: number | null; offpeakOutputPerMillion: number | null; updatedAt?: string;
+}
 
 export interface KnowledgeSource {
   id: string; botId: string; type: 'crawl' | 'urls' | 'sitemap' | 'file' | 'text' | 'faq';
@@ -117,7 +122,7 @@ export interface SourceMessage {
 export interface ConversationMessage {
   id: string; role: 'user' | 'assistant'; content: string; createdAt: string; parentMessageId?: string | null;
   sources: SourceMessage[]; inputTokens?: number | null; outputTokens?: number | null; latencyMs?: number | null;
-  provider?: string | null; model?: string | null; costUsd?: number | null; unanswered?: boolean;
+  provider?: string | null; model?: string | null; reportedModel?: string | null; costUsd?: number | null; unanswered?: boolean;
   errorCode?: string | null; errorMessage?: string; feedback?: { rating: number; createdAt: string } | null;
   feedbackRating?: number | null;
   cacheHit?: boolean; cachedInputTokens?: number;
@@ -129,8 +134,20 @@ export interface ConversationSummary {
 }
 export interface ConversationDetail extends Omit<ConversationSummary, 'preview' | 'unansweredCount'> {
   messages: ConversationMessage[]; visitorId?: string;
-  usage: { inputTokens: number; outputTokens: number; costUsd: number; errors: number };
+  usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number; cacheCreationInputTokens: number; costUsd: number; errors: number; answerCacheHits: number };
   events: { type: string; metadata: any; createdAt: string }[];
+}
+export interface BotAnswerCacheEntry {
+  id: string; question: string; answerPreview: string; provider: string | null; model: string | null; reportedModel: string | null;
+  inputTokens: number | null; outputTokens: number | null; costUsd: number | null;
+  hitCount: number; savedInputTokens: number; savedOutputTokens: number; savedCostUsd: number;
+  createdAt: string; lastHitAt: string | null; expiresAt: string;
+}
+export interface BotAnswerCacheOverview {
+  answerCacheEnabled: boolean; ttlSeconds: number; maxEntries: number; promptCacheEnabled: boolean; scope: 'first_turn_only';
+  summary: { activeEntries: number; totalEntries: number; expiredEntries: number; hits: number; savedInputTokens: number; savedOutputTokens: number; savedCostUsd: number; lastHitAt: string | null };
+  promptCache: { cachedInputTokens: number; cacheCreationInputTokens: number; callsWithCachedInput: number };
+  entries: BotAnswerCacheEntry[];
 }
 export interface Metrics {
   totalConversations: number; totalMessages: number; uniqueVisitors: number; avgResponseTimeMs: number | null;

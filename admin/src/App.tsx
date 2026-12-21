@@ -16,6 +16,7 @@ import { Appearance } from './pages/bot/Appearance';
 import { Playground } from './pages/bot/Playground';
 import { Installation } from './pages/bot/Installation';
 import { BotSettings } from './pages/bot/BotSettings';
+import { BotCache } from './pages/bot/BotCache';
 
 function NotFound() {
   return <div className="page-loading" style={{ flexDirection: 'column', textAlign: 'center' }}><div style={{ fontSize: 32, fontWeight: 650 }}>404</div><p className="muted">Trang bạn tìm không tồn tại.</p><Link to="/" className="btn btn-primary btn-sm">Về trang tổng quan</Link></div>;
@@ -44,6 +45,7 @@ const router = createBrowserRouter([
             { path: 'conversations', element: <ConversationsWrapper /> },
             { path: 'analytics', element: <AnalyticsWrapper /> },
             { path: 'installation', element: <Installation /> },
+            { path: 'cache', element: <BotCache /> },
             { path: 'settings', element: <BotSettings /> }
           ]
         }

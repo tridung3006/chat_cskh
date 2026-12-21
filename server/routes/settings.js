@@ -10,7 +10,10 @@ export const settingsRouter = express.Router();
 settingsRouter.use(requireAuth);
 
 function pricingRows() {
-  return db.prepare('SELECT model_pattern AS modelPattern, input_per_million AS inputPerMillion, output_per_million AS outputPerMillion, updated_at AS updatedAt FROM model_pricing ORDER BY model_pattern').all();
+  return db.prepare(`SELECT model_pattern AS modelPattern, input_per_million AS inputPerMillion, output_per_million AS outputPerMillion,
+    cached_input_per_million AS cachedInputPerMillion, offpeak_input_per_million AS offpeakInputPerMillion,
+    offpeak_cached_input_per_million AS offpeakCachedInputPerMillion, offpeak_output_per_million AS offpeakOutputPerMillion,
+    updated_at AS updatedAt FROM model_pricing ORDER BY model_pattern`).all();
 }
 
 settingsRouter.get('/', (_req, res) => {
@@ -41,18 +44,28 @@ settingsRouter.put('/pricing', requireRole('owner', 'admin'), (req, res) => {
     const pattern = String(row?.modelPattern || '').trim().toLowerCase().slice(0, 120);
     const input = Number(row?.inputPerMillion);
     const output = Number(row?.outputPerMillion);
+    const optionalPrice = value => value === null || value === undefined || value === '' ? null : Number(value);
+    const cached = optionalPrice(row?.cachedInputPerMillion);
+    const offpeakInput = optionalPrice(row?.offpeakInputPerMillion);
+    const offpeakCached = optionalPrice(row?.offpeakCachedInputPerMillion);
+    const offpeakOutput = optionalPrice(row?.offpeakOutputPerMillion);
     if (!pattern || seen.has(pattern)) throw new ApiError(400, 'INVALID_PRICING', `Dòng ${index + 1}: tên model trống hoặc bị trùng.`);
     if (!Number.isFinite(input) || !Number.isFinite(output) || input < 0 || output < 0 || input > 100_000 || output > 100_000) {
       throw new ApiError(400, 'INVALID_PRICING', `Dòng ${index + 1}: đơn giá không hợp lệ.`);
     }
+    if ([cached, offpeakInput, offpeakCached, offpeakOutput].some(value => value !== null && (!Number.isFinite(value) || value < 0 || value > 100_000))) {
+      throw new ApiError(400, 'INVALID_PRICING', `Dòng ${index + 1}: đơn giá cache/giờ thấp điểm không hợp lệ.`);
+    }
     seen.add(pattern);
-    normalized.push([pattern, input, output]);
+    normalized.push([pattern, input, output, cached, offpeakInput, offpeakCached, offpeakOutput]);
   }
   const t = nowIso();
   transaction(() => {
     db.prepare('DELETE FROM model_pricing').run();
-    const insert = db.prepare('INSERT INTO model_pricing(model_pattern, input_per_million, output_per_million, updated_at) VALUES (?, ?, ?, ?)');
-    for (const [pattern, input, output] of normalized) insert.run(pattern, input, output, t);
+    const insert = db.prepare(`INSERT INTO model_pricing(model_pattern, input_per_million, output_per_million,
+      cached_input_per_million, offpeak_input_per_million, offpeak_cached_input_per_million, offpeak_output_per_million, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    for (const row of normalized) insert.run(...row, t);
   });
   audit({ userId: req.user.id, action: 'pricing.update', entityType: 'settings', entityId: 'model_pricing', details: { rows: normalized.length } });
   res.json({ pricing: pricingRows() });

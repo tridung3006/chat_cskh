@@ -17,6 +17,7 @@ import { getPublishedConfig } from '../bot-service.js';
 import { resolveProviderForConfig, callProvider, ProviderError } from '../providers.js';
 import { sanitizeErrorMessage } from '../security.js';
 import { processLogoImage } from '../image-processor.js';
+import { getBotAnswerCacheOverview } from '../answer-cache.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -47,6 +48,11 @@ router.post('/', requireRole('owner', 'admin'), ah(async (req, res) => {
   }
   res.status(201).json({ bot: serializeBot(bot, { accessLevel: 'editor', canManage: true }) });
 }));
+
+router.get('/:id/ai-cache', (req, res) => {
+  access(req);
+  res.json(getBotAnswerCacheOverview(req.params.id));
+});
 
 router.get('/:id', (req, res) => {
   const { bot, accessLevel, canManage } = access(req);

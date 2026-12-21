@@ -52,21 +52,34 @@ export const config = {
 };
 
 export const providerDefaults = {
-  deepseek: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
+  deepseek: { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash' },
   openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
   gemini: { label: 'Google Gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.0-flash' },
   anthropic: { label: 'Anthropic', baseUrl: 'https://api.anthropic.com', model: 'claude-3-5-haiku-latest' },
   custom: { label: 'OpenAI-compatible', baseUrl: '', model: '' }
 };
 
+// DeepSeek V4.1 Flash / V4 Pro prices published for 2026-12-21. Input/output are
+// peak rates; offpeak columns are the published off-peak rates. The two retired
+// aliases below stay priced for users who have not switched their bot yet.
+const DEEPSEEK_FLASH_PRICING = {
+  inputPerMillion: 0.30, outputPerMillion: 1.20, cachedInputPerMillion: 0.006,
+  offpeakInputPerMillion: 0.15, offpeakCachedInputPerMillion: 0.003, offpeakOutputPerMillion: 0.60
+};
+const DEEPSEEK_V4_PRO_PRICING = {
+  inputPerMillion: 1.32, outputPerMillion: 3.96, cachedInputPerMillion: 0.044,
+  offpeakInputPerMillion: 0.66, offpeakCachedInputPerMillion: 0.022, offpeakOutputPerMillion: 1.98
+};
 export const defaultPricing = [
-  ['deepseek-chat', 0.27, 1.10],
-  ['deepseek-reasoner', 0.55, 2.19],
-  ['gpt-4o-mini', 0.15, 0.60],
-  ['gpt-4o', 2.50, 10.00],
-  ['gpt-4.1-mini', 0.40, 1.60],
-  ['gemini-2.0-flash', 0.10, 0.40],
-  ['gemini-2.5-flash', 0.30, 2.50],
-  ['claude-3-5-haiku-latest', 0.80, 4.00],
-  ['claude-sonnet-4-0', 3.00, 15.00]
+  { modelPattern: 'deepseek-flash', ...DEEPSEEK_FLASH_PRICING },
+  { modelPattern: 'deepseek-v4-pro', ...DEEPSEEK_V4_PRO_PRICING },
+  { modelPattern: 'deepseek-chat', ...DEEPSEEK_FLASH_PRICING },
+  { modelPattern: 'deepseek-reasoner', ...DEEPSEEK_FLASH_PRICING },
+  { modelPattern: 'gpt-4o-mini', inputPerMillion: 0.15, outputPerMillion: 0.60 },
+  { modelPattern: 'gpt-4o', inputPerMillion: 2.50, outputPerMillion: 10.00 },
+  { modelPattern: 'gpt-4.1-mini', inputPerMillion: 0.40, outputPerMillion: 1.60 },
+  { modelPattern: 'gemini-2.0-flash', inputPerMillion: 0.10, outputPerMillion: 0.40 },
+  { modelPattern: 'gemini-2.5-flash', inputPerMillion: 0.30, outputPerMillion: 2.50 },
+  { modelPattern: 'claude-3-5-haiku-latest', inputPerMillion: 0.80, outputPerMillion: 4.00 },
+  { modelPattern: 'claude-sonnet-4-0', inputPerMillion: 3.00, outputPerMillion: 15.00 }
 ];

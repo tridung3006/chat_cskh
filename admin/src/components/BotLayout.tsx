@@ -23,6 +23,7 @@ const tabs = [
   { path: 'conversations', label: 'Hội thoại' },
   { path: 'analytics', label: 'Phân tích' },
   { path: 'installation', label: 'Cài đặt mã nhúng' },
+  { path: 'cache', label: 'Cache AI' },
   { path: 'settings', label: 'Thiết lập' }
 ];
 
