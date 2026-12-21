@@ -6,8 +6,8 @@ Ngày chạy: 2026-12-19 (Asia/Saigon). Môi trường: Windows, Node.js v24.15.
 
 | Hạng mục | Kết quả |
 |---|---|
-| `npm test` (unit + API end-to-end + migration + file parser + Contact Widget) | **36/36 pass**, ~6.8 giây |
-| `npm run build` | pass — Admin JS 687.08 KB (gzip 194.80 KB), CSS 56.73 KB (gzip 12.04 KB); widget 59.4 KB |
+| `npm test` (unit + API end-to-end + migration + file parser + Contact Widget + AI cache) | **51/51 pass**, ~7.8 giây |
+| `npm run build` | pass — Admin JS 687.06 KB (gzip 194.80 KB), CSS 56.73 KB (gzip 12.04 KB); widget 59.4 KB |
 | `npx tsc -p admin/tsconfig.json --noEmit` | pass, 0 lỗi |
 | `npm audit --omit=dev` | 0 critical, 0 high; còn 10 moderate (cheerio/css-select/css-what, glob/rimraf/minimatch qua `@google-cloud/firestore`/gaxios) |
 
@@ -151,3 +151,42 @@ Kiểm thử trình duyệt nằm ngoài `npm test` vì phụ thuộc Edge/Chrom
 - Ảnh PNG đục cố ý vẫn giữ nền gốc (không có tách nền/xoá trắng tự động); người dùng phải thay PNG trong suốt để đạt hiệu ứng khối thống nhất. Cảnh báo hiển thị trong Admin; widget không thể tự biến ảnh đục thành trong suốt.
 - CSS mask dùng alpha của ảnh và màu icon cấu hình; với PNG có nền bán trong suốt/chi tiết xám nhạt, độ mờ mask có thể làm icon trông không đều — cần UAT thêm ảnh thực tế. Chưa test Safari/Firefox cho `mask-image`; cần UAT đa trình duyệt trước production nếu dùng tính năng này.
 - Font CSInter được đăng ký ở document head (id riêng) để widget thật dùng Inter self-host đúng preview; site nhúng có CSP chặn inline style/font có thể cần cấu hình cho phép. Các site không chặn sẽ tải thêm 2 file font (~58 KB) một lần từ backend; không ảnh hưởng logic/layout ngoài widget. Chưa test CSP nghiêm ngặt trên site thật.
+
+## 7. Bổ sung AI answer cache & prompt cache (2026-12-21)
+
+### Thay đổi đã triển khai
+
+- Bảng `ai_answer_cache` per-bot; cột `messages.cache_hit/cached_input_tokens`, `usage_logs.cached_input_tokens/cache_creation_input_tokens`; migration `ALTER TABLE` idempotent cho DB đang chạy.
+- Cache chỉ áp dụng lượt đầu không history; khóa SHA-256 gồm bot/config version/KB generation/provider/model/tham số sinh + prompt thực tế; chuẩn hóa câu hỏi NFC/case/whitespace giữ dấu. TTL mặc định 86400 giây, LRU 500 mục/bot, hourly purge; env `AI_ANSWER_CACHE_TTL_SECONDS`, `AI_ANSWER_CACHE_MAX_ENTRIES`, `AI_PROMPT_CACHE`.
+- Prompt cache: tách stable instructions + dynamic RAG; OpenAI/DeepSeek automatic prefix; Anthropic `cache_control: ephemeral` trên stable system block; chuẩn hóa cached token usage OpenAI/DeepSeek/Anthropic; token cache ghi vào usage/messages/response.
+- Không thay đổi Admin UI, Widget, cấu hình hiện có, luồng rate limit/budget; response JSON/SSE chỉ thêm field `cacheHit`, cached tokens.
+
+### Kết quả tự động
+
+- `npm test`: **51/51 pass**, ~7.8 giây (trước vòng này 36 ca; thêm 15 test/unit/subtest liên quan cache).
+- `npm run build`: pass; `npx tsc -p admin/tsconfig.json --noEmit`: pass.
+- **`tests/prompt-cache.test.js`:** chuẩn hóa `prompt_tokens_details.cached_tokens`, `prompt_cache_hit_tokens`, `cached_tokens`, clamp cached ≤ input; Anthropic cộng `input_tokens + cache_creation_input_tokens + cache_read_input_tokens` để tổng input dùng cho ngân sách; `anthropicPromptCacheSystem` chỉ gắn `cache_control:{type:'ephemeral'}` cho block stable, RAG dynamic không có cache_control.
+- **`tests/answer-cache-unit.test.js`:** ghép `stable+dynamic` đúng bằng prompt system cũ; key khác nhau khi đổi bot, configVersion, KB generation, provider/baseUrl, model, temperature, maxOutputTokens, câu hỏi hoặc instruction/prompt; chuẩn hóa case/whitespace giữ dấu (bản ≠ bạn); env parse đúng. Gọi `callProvider` Anthropic với fetch mock: body `system` là 2 block, block stable có `cache_control ephemeral`, block RAG không; khi không truyền promptParts vẫn là **system string y hệt cũ**, không có cache_control; usage Anthropic trả tổng input 462 / cached read 400 / cache write 50.
+- **`tests/ai-cache-api.test.js` (mock provider có báo token cached 80):**
+  - Lượt đầu trả provider, `cacheHit:false`, `cachedInputTokens:80`, lưu 1 message/usage log và cache row (`hit_count=0`) đúng nội dung.
+  - Lượt thứ hai ở conversation mới cùng câu hỏi: `cacheHit:true`, answer giống hệt, `providerCalls` không tăng (vẫn 1), không gọi provider, input/output token=0, cost=0, cached tokens=0; conversation/token mới độc lập; message lưu `cacheHit:true`, tokens/cost 0; analytics `providerCalls=1,inputTokens=123`; cache `hit_count` tăng; biến thể chữ hoa/thường + khoảng trắng thừa vẫn hit.
+  - Follow-up cùng conversation với history: **miss** (`cacheHit:false`), provider gọi tăng lên 2, model nhận system + history + câu hỏi mới.
+  - SSE: lượt chưa cache trả delta thực + done `cacheHit:false`, `usage.cachedInputTokens=80`; lượt cache hit trả start/delta (toàn bộ answer)/done `cacheHit:true`, token/cost=0, không gọi provider; lịch sử công khai cần token vẫn chứa assistant message.
+  - Playground cùng câu hỏi luôn gọi provider (`cacheHit:false`, kết quả khác cache), không làm bẩn cache; public hỏi lại vẫn hit câu trả lời cũ.
+  - Sửa draft không publish: widget/cache vẫn hit bản cũ; publish v2: miss, provider gọi +1, prompt chứa thay đổi; lượt mới v2 lại cache và hit. Thêm FAQ → active KB generation đổi → miss, prompt chứa marker mới, trả lời mới rồi cache lại.
+  - Model trả fallback / provider lỗi 503: không lưu cache; lần sau provider được gọi và thành công. Cache row không chứa visitor ID.
+  - Bounds/kill switch: `MAX_ENTRIES=2` → sau 3 câu hỏi unique chỉ còn 2, câu cũ nhất bị evict; hit câu còn lại không gọi provider, không phình row; đặt `expires_at` quá khứ → không phục vụ, miss và nạp lại; `TTL=0` → hai câu hỏi giống nhau đều gọi provider, bảng cache rỗng.
+- **Hồi quy:** toàn bộ 36 test cũ (API multi-bot, RAG, streaming, quyền, rate limit, budget, migrations, parser, widget, image) pass cùng cache bật mặc định; test hội thoại/usage cũ không bị thay đổi định nghĩa. Playwright regression: **15 widget + 8 builder + 6 responsive** pass; UAT `Trợ lý Thời trang` + `Trợ lý Nghỉ dưỡng` mở widget bình thường, không page error.
+- **UAT thật trên DB local đang dùng (không sửa cấu hình bot):** bot Thời trang, câu hỏi FAQ “Chính sách đổi trả như thế nào?”:
+  - Trước: `providerCalls=4`. Ask mới conversation #1 (`v_cache_uat_first_20261221`): `cacheHit=false`, có 2 nguồn, providerCalls → 5.
+  - Ask conversation #2 visitor khác: `cacheHit=true`, answer giống, token/cost=0, providerCalls **vẫn 5**, message `cacheHit=true`, cost 0; analytics token không đổi.
+  - Gửi lại cùng câu trong conversation #2 (follow-up): `cacheHit=false`, providerCalls → 6. Chat history/FAQ/RAG/UAT data cũ còn nguyên.
+  - **Widget UI thật trên website UAT `127.0.0.1:4100` (Edge Playwright):** mở launcher → gửi cùng câu hỏi trong context trình duyệt mới (first turn, nhận cache hit qua SSE 200 `text/event-stream`) → chỉ 1 assistant row, nội dung “Phản hồi thử nghiệm từ mock AI…”, có nút copy/thumbs, không error bubble/page error. Cùng lúc regression `contact-widget-browser-qa` pass 15, `contact-builder-qa` pass 8, `contact-responsive-qa` pass 6.
+
+### Chưa kiểm / giới hạn còn lại (cache AI)
+
+- **Chưa có API key thật** OpenAI/DeepSeek/Gemini/Anthropic trong môi trường test. Adapter đã được kiểm bằng mock response usage shape và fetch mock Anthropic; cần UAT với key thật để xác nhận nhà cung cấp thực sự trả cached token/ghi cache (prompt cache Anthropic cần prefix đạt ngưỡng tối thiểu của model; DeepSeek/OpenAI auto cache phụ thuộc chính sách nhà cung cấp).
+- Answer cache chỉ cho câu hỏi first-turn **cùng nội dung sau chuẩn hóa cơ bản**; câu diễn đạt khác nghĩa/khác lịch sử vẫn gọi model (cố ý để tránh trả lời sai ngữ cảnh). Không có semantic cache/vector gom câu gần nghĩa; không coalesce request đồng thời (hai request giống nhau đến cùng lúc lúc cache rỗng có thể cùng gọi provider; lượt sau mới hit).
+- `estimateCost` vẫn tính toàn bộ input theo giá thường, chưa trừ chiết khấu cached token (để ngân sách không bị hụt); số token provider báo `cached_input_tokens` đã lưu nhưng chưa hiển thị trên Admin UI. Nếu cần báo cáo tiết kiệm token/tiền theo giá cache, cần bổ sung cột giá cached + UI analytics ở vòng sau.
+- Giới hạn LRU xóa row cũ dựa trên timestamp; test dùng `sleep(12ms)` để tách created_at nên không kiểm tra tie cùng mili-giây. TTL xóa khi retention hourly hoặc lần ghi kế tiếp; hết hạn thì read trả miss ngay cả trước khi bị xóa.
+- Cache dùng SQLite single-instance như phần còn lại của app; không support nhiều replica dùng chung cache. Cache không chứa visitor/history, nhưng câu trả lời generic có thể chứa nội dung RAG công khai của bot; backup vẫn phải bảo vệ như DB chính.

@@ -206,6 +206,8 @@ CREATE TABLE IF NOT EXISTS messages (
   retrieval_miss INTEGER NOT NULL DEFAULT 0,
   error_code TEXT,
   error_message TEXT,
+  cache_hit INTEGER NOT NULL DEFAULT 0,
+  cached_input_tokens INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at);
@@ -236,9 +238,31 @@ CREATE TABLE IF NOT EXISTS usage_logs (
   error_code TEXT,
   error_message TEXT,
   is_playground INTEGER NOT NULL DEFAULT 0,
+  cached_input_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_creation_input_tokens INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_usage_bot_time ON usage_logs(bot_id, created_at DESC);
+
+-- Cache câu trả lời AI dùng chung cho các khách hỏi giống nhau (chỉ scope an toàn,
+-- xem server/answer-cache.js). Không chứa history hay danh tính khách.
+CREATE TABLE IF NOT EXISTS ai_answer_cache (
+  cache_key TEXT PRIMARY KEY,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  answer TEXT NOT NULL,
+  sources_json TEXT NOT NULL DEFAULT '[]',
+  provider TEXT,
+  model TEXT,
+  input_tokens INTEGER,
+  output_tokens INTEGER,
+  cost_usd REAL,
+  hit_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  last_hit_at TEXT,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_answer_cache_bot_expires ON ai_answer_cache(bot_id, expires_at);
+CREATE INDEX IF NOT EXISTS idx_answer_cache_expires ON ai_answer_cache(expires_at);
 
 CREATE TABLE IF NOT EXISTS analytics_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -288,6 +312,15 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 if (!db.prepare('PRAGMA table_info(bot_assets)').all().some(column => column.name === 'meta_json')) {
   db.exec("ALTER TABLE bot_assets ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'");
 }
+const ensureColumn = (table, column, definition) => {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some(item => item.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+};
+ensureColumn('messages', 'cache_hit', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('messages', 'cached_input_tokens', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('usage_logs', 'cached_input_tokens', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('usage_logs', 'cache_creation_input_tokens', 'INTEGER NOT NULL DEFAULT 0');
 
 export const nowIso = () => new Date().toISOString();
 

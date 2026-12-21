@@ -1,4 +1,5 @@
 import { db, nowIso } from './db.js';
+import { purgeExpiredAnswerCache } from './answer-cache.js';
 
 export function purgeExpiredConversations() {
   const bots = db.prepare('SELECT id, retention_days FROM bots').all();
@@ -9,5 +10,6 @@ export function purgeExpiredConversations() {
     total += result.changes;
   }
   db.prepare('DELETE FROM rate_limits WHERE window_start < ?').run(Math.floor(Date.now() / 1000) - 3600);
+  purgeExpiredAnswerCache();
   return total;
 }

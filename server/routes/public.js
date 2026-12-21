@@ -194,7 +194,8 @@ router.post('/widget/:widgetId/chat', express.json({ limit: '64kb' }), async (re
       if (result.ok) {
         send('done', {
           messageId: result.messageId, unanswered: result.unanswered || false,
-          usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, costUsd: result.costUsd, latencyMs: result.latencyMs, model: result.model, provider: result.provider }
+          cacheHit: Boolean(result.cacheHit),
+          usage: { inputTokens: result.inputTokens, outputTokens: result.outputTokens, cachedInputTokens: result.cachedInputTokens || 0, cacheCreationInputTokens: result.cacheCreationInputTokens || 0, costUsd: result.costUsd, latencyMs: result.latencyMs, model: result.model, provider: result.provider }
         });
       } else {
         send('error', { code: result.error.code, message: result.error.message, retryable: result.error.retryable !== false, messageId: result.messageId });
