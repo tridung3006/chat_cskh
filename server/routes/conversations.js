@@ -77,6 +77,7 @@ function mapMessage(row, feedbackMap) {
     sources: parseJson(row.sources_json, []), inputTokens: row.input_tokens, outputTokens: row.output_tokens,
     latencyMs: row.latency_ms, provider: row.provider, model: row.model, costUsd: row.cost_usd,
     unanswered: Boolean(row.retrieval_miss), errorCode: row.error_code || null, errorMessage: row.error_message || '',
+    cacheHit: Boolean(row.cache_hit), cachedInputTokens: Number(row.cached_input_tokens || 0),
     feedback: feedbackMap.get(row.id) || null
   };
 }

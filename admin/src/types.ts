@@ -120,6 +120,7 @@ export interface ConversationMessage {
   provider?: string | null; model?: string | null; costUsd?: number | null; unanswered?: boolean;
   errorCode?: string | null; errorMessage?: string; feedback?: { rating: number; createdAt: string } | null;
   feedbackRating?: number | null;
+  cacheHit?: boolean; cachedInputTokens?: number;
 }
 export interface ConversationSummary {
   id: string; botId: string; botName: string; status: 'open' | 'needs_support' | 'closed';

@@ -22,7 +22,7 @@ Các biến bắt buộc:
 | `COOKIE_SECURE=true` | Bắt buộc khi chạy HTTPS production. |
 | `TRUST_PROXY=true` | Khi sau reverse proxy đáng tin cậy (Nginx/Cloudflare) để giới hạn IP đọc đúng `X-Forwarded-For`. |
 
-Tùy chọn: `ADMIN_ALLOWED_IPS` (CSV IP được phép gọi API quản trị), `LOGIN_LIMIT_*`, `CHAT_LIMIT_*`, `UPLOAD_MAX_BYTES`, `INDEX_MAX_PAGES`, `INDEX_MAX_CHARACTERS`, `DEFAULT_RETENTION_DAYS`, `SESSION_DAYS`.
+Tùy chọn: `ADMIN_ALLOWED_IPS` (CSV IP được phép gọi API quản trị), `LOGIN_LIMIT_*`, `CHAT_LIMIT_*`, `AI_ANSWER_CACHE_TTL_SECONDS` (mặc định 86400; 0 tắt cache câu trả lời), `AI_ANSWER_CACHE_MAX_ENTRIES` (mặc định 500 mục/bot), `AI_PROMPT_CACHE` (mặc định `true`; `false` tắt cache breakpoint Anthropic), `UPLOAD_MAX_BYTES`, `INDEX_MAX_PAGES`, `INDEX_MAX_CHARACTERS`, `DEFAULT_RETENTION_DAYS`, `SESSION_DAYS`.
 
 Không đặt `ALLOW_LOCAL_URLS=true` ở production. Cờ này chỉ dùng cho local/dev/test để crawl/endpoint provider trên localhost.
 

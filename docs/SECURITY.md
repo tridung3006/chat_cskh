@@ -41,6 +41,7 @@ Tài liệu này mô tả kiểm soát đang có trong code, cách kiểm tra v�
 - Login/giới hạn sự kiện/`ADMIN` rate limit tương tự.
 - Giới hạn tháng theo từng chatbot trong Thiết lập: `monthly_request_limit`, `monthly_budget_usd`; kiểm tra trước khi gọi provider, chỉ đếm hội thoại khách thật (không tính Playground). Nếu chưa có bảng giá cho model, chi phí ước tính không được tính vào ngân sách (UI hiển thị lượt “chưa có giá”); nên cấu hình bảng giá + giới hạn requests song song.
 - Rate limit dùng DB phù hợp một instance; nhiều instance cần lớp lưu trữ/chia sẻ khác.
+- AI answer cache không tạo đường vượt rate limit/budget: `enforceBotBudget` và rate limit vẫn kiểm tra trước khi tra cache. Cache chỉ phục vụ lượt đầu không history; câu follow-up có history bỏ qua cache. Bảng `ai_answer_cache` có `bot_id` FK, khóa băm đã gồm bot/version/KB/model/prompt nên không có endpoint công khai để đọc cache của bot khác; cache hit chỉ tạo message trong đúng conversation của visitor hiện tại với token hội thoại mới. Cache lỗi được coi là miss, không lộ dữ liệu.
 
 ## 6. Crawler, upload & SSRF
 
@@ -70,6 +71,7 @@ Tài liệu này mô tả kiểm soát đang có trong code, cách kiểm tra v�
 - Không lưu tên/email/số điện thoại khách từ widget; chỉ visitorId ẩn danh ngẫu nhiên, URL trang, token hash. Không yêu cầu đăng nhập khách.
 - `retention_days` theo bot (mặc định 90 ngày) tự xóa hội thoại khách cũ theo định kỳ 6 giờ; admin có thể xóa thủ công toàn bộ/trước ngày trong Thiết lập; xóa hội thoại sẽ xóa tin nhắn/feedback nhưng giữ usage log tổng hợp không chứa nội dung để đối soát chi phí.
 - Backup chứa dữ liệu khách + key đã mã hóa; cần mã hóa backup, kiểm soát truy cập và xóa theo chính sách. Không ghi log nội dung hội thoại.
+- Answer cache chỉ lưu khóa băm, câu trả lời generic từ prompt không history + nguồn RAG công khai của bot, hit count/timestamps, token/cost gốc; **không lưu câu hỏi gốc, visitorId, conversationId hay token hội thoại**. TTL mặc định 24h, tối đa 500 mục/bot, xóa hết hạn định kỳ và khi bot bị xóa (CASCADE). Xóa hội thoại thủ công không xóa cache câu trả lời generic nhưng cache tự hết hạn theo TTL. Prompt cache chỉ thêm metadata `cache_control` cho block hướng dẫn Anthropic; prompt/RAG gửi provider vẫn cùng nội dung, không thêm bí mật hay dữ liệu khách.
 
 ## 10. Kiểm thử bảo mật đã chạy
 

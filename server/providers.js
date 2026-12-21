@@ -2,6 +2,7 @@ import { db } from './db.js';
 import { decryptSecret } from './crypto.js';
 import { ApiError, sanitizeErrorMessage } from './security.js';
 import { resolveFetchTarget } from './crawler.js';
+import { anthropicPromptCacheSystem, normalizeAnthropicUsage, normalizeOpenAiUsage } from './prompt-cache.js';
 
 export class ProviderError extends Error {
   constructor(code, message, { status = 0, retryable = false } = {}) {
@@ -169,13 +170,11 @@ async function openAiLike(provider, options, streaming) {
     if (!content) throw new ProviderError('EMPTY_RESPONSE', 'Nhà cung cấp AI không trả về nội dung.');
     return {
       content,
-      inputTokens: data?.usage?.prompt_tokens ?? null,
-      outputTokens: data?.usage?.completion_tokens ?? null
+      ...normalizeOpenAiUsage(data?.usage)
     };
   }
   let content = '';
-  let inputTokens = null;
-  let outputTokens = null;
+  let usageTotals = normalizeOpenAiUsage(null);
   await readSse(response, async data => {
     const delta = data?.choices?.[0]?.delta?.content;
     if (typeof delta === 'string' && delta) {
@@ -187,21 +186,22 @@ async function openAiLike(provider, options, streaming) {
         if (text) { content += text; if (options.onToken) await options.onToken(text); }
       }
     }
-    if (data?.usage) {
-      if (Number.isFinite(data.usage.prompt_tokens)) inputTokens = data.usage.prompt_tokens;
-      if (Number.isFinite(data.usage.completion_tokens)) outputTokens = data.usage.completion_tokens;
-    }
+    if (data?.usage) usageTotals = normalizeOpenAiUsage(data.usage);
   });
   if (!content.trim()) throw new ProviderError('EMPTY_RESPONSE', 'Nhà cung cấp AI không trả về nội dung.');
-  return { content, inputTokens, outputTokens };
+  return { content, ...usageTotals };
 }
 
 async function anthropic(provider, options, streaming) {
   const { model, messages, temperature, maxTokens, timeoutMs } = options;
   const system = normalizeMessages(messages).filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+  const promptParts = options.promptCacheParts;
+  // Anthropic prompt caching là tường minh bằng cache breakpoint. Chỉ phần hướng dẫn
+  // ổn định được đánh dấu; RAG context theo từng câu hỏi nằm ở block riêng, không cache.
+  const systemPayload = anthropicPromptCacheSystem(promptParts) || (system || undefined);
   const body = {
     model,
-    system: system || undefined,
+    system: systemPayload,
     messages: anthropicMessages(messages),
     max_tokens: maxTokens,
     temperature,
@@ -216,29 +216,31 @@ async function anthropic(provider, options, streaming) {
     if (!content) throw new ProviderError('EMPTY_RESPONSE', 'Anthropic không trả về nội dung.');
     return {
       content,
-      inputTokens: data?.usage?.input_tokens ?? null,
-      outputTokens: data?.usage?.output_tokens ?? null
+      ...normalizeAnthropicUsage(data?.usage)
     };
   }
   let content = '';
-  let inputTokens = null;
-  let outputTokens = null;
+  let rawUsage = {};
+  const mergeUsage = usage => {
+    if (!usage || typeof usage !== 'object') return;
+    for (const key of ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']) {
+      if (Number.isFinite(usage[key])) rawUsage[key] = usage[key];
+    }
+  };
   await readSse(response, async data => {
     if (data?.type === 'message_start') {
-      inputTokens = data.message?.usage?.input_tokens ?? inputTokens;
-      outputTokens = data.message?.usage?.output_tokens ?? outputTokens;
+      mergeUsage(data.message?.usage);
     } else if (data?.type === 'content_block_delta' && data?.delta?.type === 'text_delta' && data.delta.text) {
       content += data.delta.text;
       if (options.onToken) await options.onToken(data.delta.text);
     } else if (data?.type === 'message_delta' && data?.usage) {
-      if (Number.isFinite(data.usage.input_tokens)) inputTokens = data.usage.input_tokens;
-      if (Number.isFinite(data.usage.output_tokens)) outputTokens = data.usage.output_tokens;
+      mergeUsage(data.usage);
     } else if (data?.type === 'error') {
       throw new ProviderError('PROVIDER_ERROR', sanitizeErrorMessage(data.error?.message || 'Anthropic stream error', 300));
     }
   });
   if (!content.trim()) throw new ProviderError('EMPTY_RESPONSE', 'Anthropic không trả về nội dung.');
-  return { content, inputTokens, outputTokens };
+  return { content, ...normalizeAnthropicUsage(rawUsage) };
 }
 
 export async function callProvider(provider, options) {
