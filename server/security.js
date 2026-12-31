@@ -88,7 +88,7 @@ export function cleanupRateLimits() {
 export function sanitizeErrorMessage(value, max = 300) {
   return String(value || '')
     .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [redacted]')
-    .replace(/\b(sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{8,})\b/g, '[redacted]')
+    .replace(/\b(sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{8,}|re_[A-Za-z0-9_-]{8,})\b/g, '[redacted]')
     .replace(/[\r\n\t]+/g, ' ')
     .trim()
     .slice(0, max);

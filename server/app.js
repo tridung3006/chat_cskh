@@ -16,6 +16,7 @@ import playgroundRoutes from './routes/playground.js';
 import conversationsRoutes from './routes/conversations.js';
 import analyticsRoutes from './routes/analytics.js';
 import publicRoutes from './routes/public.js';
+import { leadCaptureRouter, leadsRouter } from './routes/leads.js';
 
 export const app = express();
 if (config.trustProxy) app.set('trust proxy', 1);
@@ -74,6 +75,8 @@ app.use('/api/settings', settingsRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/bots/:botId/knowledge', requireAuth, knowledgeRoutes);
 app.use('/api/bots/:botId/playground', requireAuth, playgroundRoutes);
+app.use('/api/bots/:botId/lead-capture', requireAuth, leadCaptureRouter);
+app.use('/api/leads', leadsRouter);
 app.use('/api/bots', botsRoutes);
 app.use('/api/conversations', conversationsRoutes);
 app.use('/api/analytics', analyticsRoutes);

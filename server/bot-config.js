@@ -5,6 +5,7 @@ import {
   normalizeContactWidget, resolveContactWidget, channelDestination, deepClone,
   DEFAULT_CHANNEL_DEFAULTS, DEFAULT_MOBILE, DEFAULT_ANIMATION
 } from '../shared/contact-widget.js';
+import { defaultLeadCaptureConfig, normalizeLeadCaptureConfig, publicLeadCaptureConfig } from '../shared/lead-capture.js';
 
 export const CHANNEL_TYPES = ['zalo', 'messenger', 'whatsapp', 'hotline', 'email', 'custom'];
 
@@ -73,6 +74,7 @@ export function defaultConfig(botName = 'Trợ lý tư vấn') {
     }
   };
   cfg.appearance.contactWidget = buildDefaultContactWidget({ title: cfg.appearance.title, primaryColor: cfg.appearance.primaryColor });
+  cfg.leadCapture = defaultLeadCaptureConfig();
   return cfg;
 }
 
@@ -252,11 +254,13 @@ export function normalizeBotConfig(input, current, { botName = 'Trợ lý tư v�
     title: appearance.title, primaryColor: appearance.primaryColor, avatarAssetId: assets.avatar || assets.logo || null
   });
 
-  return { ai, instructions, conversation, appearance };
+  const leadCapture = normalizeLeadCaptureConfig(src.leadCapture, base.leadCapture || defaultLeadCaptureConfig());
+  return { ai, instructions, conversation, appearance, leadCapture };
 }
 
 export function withContactWidget(configValue) {
   if (!configValue || !configValue.appearance) return configValue;
+  if (!configValue.leadCapture) configValue.leadCapture = defaultLeadCaptureConfig();
   if (!configValue.appearance.contactWidget) {
     configValue.appearance.contactWidget = buildContactWidgetFromAppearance(configValue.appearance, { mode: 'ai_chat' });
   }
@@ -320,7 +324,8 @@ export function publicWidgetConfig(configValue, bot, assetBasePath = '/api/publi
     quickReplies: configValue.conversation.quickReplies.map(({ id, label, reply, url }) => ({ id, label, reply: url ? '' : (reply || label), url: url || '' })),
     offlineMessage: configValue.conversation.offlineMessage,
     fallbackMessage: configValue.conversation.fallbackMessage,
-    businessHours: configValue.conversation.businessHours
+    businessHours: configValue.conversation.businessHours,
+    leadCapture: publicLeadCaptureConfig(configValue.leadCapture, { version: bot.publishedVersion || 0 })
   };
 }
 

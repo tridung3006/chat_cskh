@@ -10,6 +10,8 @@ import { contactWidgetAiAllowed } from '../../shared/contact-widget.js';
 import { getPublishedConfig } from '../bot-service.js';
 import { searchBotKnowledge, publicSources } from '../rag.js';
 import { insertMessage, runModelTurn, recordFallbackReply } from '../chat.js';
+import { validateLeadValues } from '../../shared/lead-capture.js';
+import { findLeadBySubmission, getConsentVersionRow, createLeadSubmission, attemptLeadEmail } from '../lead-service.js';
 
 const router = express.Router();
 const configCache = new Map();
@@ -87,6 +89,12 @@ function visitorIdFrom(value) {
   const visitorId = String(value || '');
   if (!/^[A-Za-z0-9_-]{8,80}$/.test(visitorId)) throw new ApiError(400, 'INVALID_VISITOR', 'Mã phiên khách không hợp lệ.');
   return visitorId;
+}
+
+function submissionIdFrom(value) {
+  const submissionId = String(value || '').trim();
+  if (!/^[A-Za-z0-9_-]{8,100}$/.test(submissionId)) throw new ApiError(400, 'INVALID_SUBMISSION_ID', 'Mã phiên gửi thông tin không hợp lệ.');
+  return submissionId;
 }
 
 function limitOrThrow(key, limit, windowSeconds, message = 'Bạn gửi tin nhắn quá nhanh. Vui lòng thử lại sau ít phút.') {
@@ -207,6 +215,41 @@ router.post('/widget/:widgetId/chat', express.json({ limit: '64kb' }), async (re
       conversationId, token: tokenOut || undefined, userMessageId: userMessage.id,
       result: payload
     });
+  } catch (error) { next(error); }
+});
+
+router.post('/widget/:widgetId/leads', express.json({ limit: '64kb' }), async (req, res, next) => {
+  try {
+    const bot = req.publicBot;
+    const cfg = req.publicConfig;
+    const leadConfig = cfg.leadCapture;
+    if (!leadConfig?.enabled) throw new ApiError(403, 'LEAD_CAPTURE_DISABLED', 'Chatbot này hiện không nhận thông tin tư vấn.');
+    const body = req.body || {};
+    const visitorId = visitorIdFrom(body.visitorId);
+    const submissionId = submissionIdFrom(body.submissionId);
+    if (body.consentAccepted !== true) throw new ApiError(400, 'CONSENT_REQUIRED', 'Bạn cần chủ động đồng ý xử lý dữ liệu cá nhân trước khi gửi thông tin.');
+    if (body.consentVersion !== undefined && Number(body.consentVersion) !== Number(bot.published_version)) {
+      throw new ApiError(409, 'CONSENT_VERSION_CHANGED', 'Nội dung đồng ý đã thay đổi. Vui lòng tải lại trang và xem lại trước khi gửi.');
+    }
+    const consentVersion = getConsentVersionRow(bot.id, bot.published_version);
+    if (!consentVersion) throw new ApiError(503, 'LEAD_CAPTURE_UNAVAILABLE', 'Biểu mẫu nhận thông tin chưa sẵn sàng. Vui lòng thử lại sau.');
+    const existing = findLeadBySubmission(bot.id, submissionId);
+    if (existing) return res.status(200).json({ ok: true, duplicate: true, leadCode: existing.lead_code, message: leadConfig.successMessage });
+
+    const ip = clientIp(req);
+    limitOrThrow(`lead:ip:${bot.id}:${ip}`, config.leadPerIpTenMinutes, 600, 'Bạn gửi thông tin quá nhiều lần. Vui lòng thử lại sau ít phút.');
+    limitOrThrow(`lead:visitor:${bot.id}:${visitorId}`, config.leadPerVisitorTenMinutes, 600, 'Bạn gửi thông tin quá nhanh. Vui lòng thử lại sau ít phút.');
+    limitOrThrow(`lead:bot:${bot.id}`, config.leadPerBotTenMinutes, 600, 'Chatbot đang nhận nhiều yêu cầu. Vui lòng thử lại sau ít phút.');
+
+    const validation = validateLeadValues(leadConfig.fields, body.data);
+    if (!validation.ok) {
+      return res.status(400).json({ code: 'VALIDATION_ERROR', error: 'Vui lòng kiểm tra lại các thông tin đã nhập.', fieldErrors: validation.errors });
+    }
+    const lead = createLeadSubmission({
+      botId: bot.id, consentVersion, submissionId, values: validation.values, snapshots: validation.snapshots
+    });
+    await attemptLeadEmail(lead.id);
+    res.status(201).json({ ok: true, leadCode: lead.lead_code, message: leadConfig.successMessage });
   } catch (error) { next(error); }
 });
 

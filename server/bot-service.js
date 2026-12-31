@@ -8,6 +8,8 @@ import { defaultConfig, normalizeBotConfig, withContactWidget } from './bot-conf
 import { accessibleBots } from './auth.js';
 import { knowledgeSummary, enqueueIndexJob, clearBotKnowledge } from './knowledge.js';
 import { validateContactWidgetForPublish, contactWidgetNeedsAi } from '../shared/contact-widget.js';
+import { validateLeadCaptureForPublish } from '../shared/lead-capture.js';
+import { createConsentVersionSnapshot } from './lead-service.js';
 
 export function getBotRow(botId) {
   return db.prepare('SELECT * FROM bots WHERE id = ?').get(botId);
@@ -221,6 +223,8 @@ export function publishBot(botRow, user, note = '', ip = null) {
   const contactWidget = cfg.appearance?.contactWidget || defaultConfig(botRow.name).appearance.contactWidget;
   const widgetErrors = validateContactWidgetForPublish(contactWidget);
   if (widgetErrors.length) throw new ApiError(400, 'INVALID_CONTACT_WIDGET', widgetErrors.join(' '));
+  const leadErrors = validateLeadCaptureForPublish(cfg.leadCapture, { hasAi: contactWidgetNeedsAi(contactWidget) });
+  if (leadErrors.length) throw new ApiError(400, 'INVALID_LEAD_CAPTURE', leadErrors.join(' '));
   const needsAi = contactWidgetNeedsAi(contactWidget);
   if (needsAi) {
     if (!cfg.ai.providerId || !cfg.ai.model) throw new ApiError(400, 'AI_NOT_CONFIGURED', 'Chọn nhà cung cấp AI và model trước khi publish.');
@@ -237,6 +241,7 @@ export function publishBot(botRow, user, note = '', ip = null) {
   transaction(() => {
     db.prepare(`INSERT INTO bot_config_versions(bot_id, version, config_json, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
       .run(botRow.id, nextVersion, JSON.stringify(cfg), String(note || '').trim().slice(0, 300) || null, user?.id || null, t);
+    if (cfg.leadCapture?.enabled) createConsentVersionSnapshot(botRow.id, nextVersion, cfg.leadCapture, user?.id || null, t);
     const nextStatus = botRow.status === 'disabled' ? 'disabled' : 'active';
     db.prepare('UPDATE bots SET published_version = ?, published_at = ?, status = ?, updated_at = ? WHERE id = ?').run(nextVersion, t, nextStatus, t, botRow.id);
   });

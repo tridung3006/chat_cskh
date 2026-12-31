@@ -13,7 +13,9 @@ const actionLabels: Record<string, string> = {
   'config.publish': 'Publish cấu hình', 'config.restore_version': 'Khôi phục phiên bản cấu hình', 'bot.duplicate': 'Nhân bản chatbot', 'bot.delete': 'Xóa chatbot',
   'domain.add': 'Thêm domain', 'domain.remove': 'Xóa domain', 'knowledge.source.create': 'Thêm nguồn kiến thức', 'knowledge.source.update': 'Cập nhật nguồn kiến thức',
   'knowledge.source.delete': 'Xóa nguồn kiến thức', 'knowledge.source.upload': 'Tải lên tài liệu', 'knowledge.index.completed': 'Lập chỉ mục hoàn tất', 'knowledge.index.failed': 'Lập chỉ mục thất bại',
-  'asset.upload': 'Tải lên ảnh thương hiệu', 'installation.check': 'Kiểm tra kết nối widget', 'conversations.purge': 'Xóa lịch sử hội thoại', 'legacy.migration': 'Di chuyển dữ liệu phiên bản cũ'
+  'asset.upload': 'Tải lên ảnh thương hiệu', 'installation.check': 'Kiểm tra kết nối widget', 'conversations.purge': 'Xóa lịch sử hội thoại', 'legacy.migration': 'Di chuyển dữ liệu phiên bản cũ',
+  'lead.update': 'Cập nhật trạng thái / ghi chú lead', 'lead.delete': 'Xóa dữ liệu customer lead', 'lead.email.retry': 'Gửi lại email thông báo lead',
+  'lead_email.update': 'Cập nhật cấu hình Email Notification', 'lead_email.test': 'Gửi email thử nghiệm', 'leads.purge_expired': 'Tự dọn lead hết thời hạn lưu trữ'
 };
 
 export function BotSettings() {

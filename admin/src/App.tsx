@@ -17,6 +17,8 @@ import { Playground } from './pages/bot/Playground';
 import { Installation } from './pages/bot/Installation';
 import { BotSettings } from './pages/bot/BotSettings';
 import { BotCache } from './pages/bot/BotCache';
+import { LeadCapture } from './pages/bot/LeadCapture';
+import { Leads } from './pages/Leads';
 
 function NotFound() {
   return <div className="page-loading" style={{ flexDirection: 'column', textAlign: 'center' }}><div style={{ fontSize: 32, fontWeight: 650 }}>404</div><p className="muted">Trang bạn tìm không tồn tại.</p><Link to="/" className="btn btn-primary btn-sm">Về trang tổng quan</Link></div>;
@@ -33,6 +35,7 @@ const router = createBrowserRouter([
         { path: 'chatbots', element: <Chatbots /> },
         { path: 'conversations', element: <Conversations /> },
         { path: 'analytics', element: <Analytics /> },
+        { path: 'leads', element: <Leads /> },
         { path: 'settings', element: <Settings /> },
         {
           path: 'bots/:botId', element: <BotLayout />,
@@ -43,6 +46,8 @@ const router = createBrowserRouter([
             { path: 'appearance', element: <Appearance /> },
             { path: 'playground', element: <Playground /> },
             { path: 'conversations', element: <ConversationsWrapper /> },
+            { path: 'leads', element: <LeadsWrapper /> },
+            { path: 'lead-capture', element: <LeadCapture /> },
             { path: 'analytics', element: <AnalyticsWrapper /> },
             { path: 'installation', element: <Installation /> },
             { path: 'cache', element: <BotCache /> },
@@ -62,6 +67,10 @@ function ConversationsWrapper() {
 function AnalyticsWrapper() {
   const { botId } = useParams();
   return <Analytics fixedBotId={botId} />;
+}
+function LeadsWrapper() {
+  const { botId } = useParams();
+  return <Leads fixedBotId={botId} />;
 }
 
 export function App() {

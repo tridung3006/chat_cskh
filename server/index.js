@@ -5,6 +5,7 @@ import { purgeExpiredConversations } from './retention.js';
 import { cleanupRateLimits } from './security.js';
 import { runLegacyMigrationIfNeeded } from './legacy-migrate.js';
 import { migrateContactWidgetConfigs } from './contact-widget-migration.js';
+import { processLeadEmailRetries } from './lead-service.js';
 
 recoverInterruptedJobs();
 cleanupRateLimits();
@@ -24,6 +25,11 @@ try { purgeExpiredConversations(); } catch (error) { console.error(JSON.stringif
 setInterval(() => {
   try { purgeExpiredConversations(); } catch (error) { console.error(JSON.stringify({ event: 'retention_failed', message: error.message })); }
 }, 6 * 3_600_000).unref();
+
+processLeadEmailRetries().catch(() => { console.error(JSON.stringify({ event: 'lead_email_retry_failed' })); });
+setInterval(() => {
+  processLeadEmailRetries().catch(() => { console.error(JSON.stringify({ event: 'lead_email_retry_failed' })); });
+}, config.leadEmailRetryIntervalMs).unref();
 
 const server = app.listen(config.port, '127.0.0.1', () => {
   console.info(`Chat Studio đang lắng nghe tại http://127.0.0.1:${config.port} (${config.nodeEnv})`);
