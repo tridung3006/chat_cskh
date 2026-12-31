@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { BarChart3, Bot, ChevronRight, LayoutDashboard, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react';
+import { BarChart3, Bot, ChevronRight, ClipboardList, LayoutDashboard, LogOut, Menu, MessageSquare, PanelLeftClose, PanelLeftOpen, Settings } from 'lucide-react';
 import { useAuth } from '../auth';
 import { cx } from '../utils';
 import { IconButton } from '../ui';
@@ -9,6 +9,7 @@ const navigation = [
   { to: '/', label: 'Tổng quan', icon: LayoutDashboard, end: true },
   { to: '/chatbots', label: 'Chatbots', icon: Bot },
   { to: '/conversations', label: 'Hội thoại', icon: MessageSquare },
+  { to: '/leads', label: 'Customer Leads', icon: ClipboardList },
   { to: '/analytics', label: 'Phân tích', icon: BarChart3 },
   { to: '/settings', label: 'Cài đặt', icon: Settings }
 ];
@@ -19,6 +20,7 @@ const crumbLabel = (pathname: string) => {
   if (pathname.startsWith('/bots/')) return 'Chatbot';
   if (pathname.startsWith('/chatbots')) return 'Chatbots';
   if (pathname.startsWith('/conversations')) return 'Hội thoại';
+  if (pathname.startsWith('/leads')) return 'Customer Leads';
   if (pathname.startsWith('/analytics')) return 'Phân tích';
   if (pathname.startsWith('/settings')) return 'Cài đặt';
   return 'Chat Studio';

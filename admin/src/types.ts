@@ -61,7 +61,43 @@ export interface BotAppearance {
   contactWidget: ContactWidgetConfig;
   displayRules: { devices: string[]; urlMode: 'all' | 'include' | 'exclude'; urls: string[]; autoOpenSeconds: number; onlyBusinessHours: boolean; };
 }
-export interface BotConfig { ai: AiConfig; instructions: BotInstructions; conversation: BotConversationConfig; appearance: BotAppearance; }
+export interface BotConfig { ai: AiConfig; instructions: BotInstructions; conversation: BotConversationConfig; appearance: BotAppearance; leadCapture: LeadCaptureConfig; }
+export type LeadFieldType = 'text' | 'phone' | 'email' | 'textarea' | 'select' | 'radio' | 'checkbox' | 'date' | 'number';
+export interface LeadFieldOption { id: string; label: string; }
+export interface LeadField {
+  id: string; type: LeadFieldType; label: string; placeholder: string; required: boolean; helpText: string;
+  enabled: boolean; options: LeadFieldOption[];
+}
+export interface LeadPrivacyConfig {
+  controllerName: string; privacyPolicyUrl: string; contactName: string; contactEmail: string; contactPhone: string; retentionDays: number;
+}
+export interface LeadConsentConfig { title: string; text: string; checkboxLabel: string; }
+export interface LeadCaptureConfig {
+  enabled: boolean; buttonText: string; title: string; description: string; submitText: string; successMessage: string;
+  fields: LeadField[]; consentApproved: boolean; privacy: LeadPrivacyConfig; consent: LeadConsentConfig;
+}
+export interface LeadEmailSettings {
+  hasApiKey: boolean; apiKeyLast4: string | null; senderName: string; senderEmail: string; recipientEmails: string[];
+  ccEmails: string[]; bccEmails: string[]; subjectTemplate: string; templateHtml: string; configured: boolean;
+  lastTestStatus: 'never' | 'success' | 'failed'; lastTestAt: string | null; lastTestMessage: string | null; updatedAt: string | null;
+}
+export interface LeadConsentVersion {
+  id: number; version: number; configHash: string; title: string; checkboxLabel: string; text: string;
+  controllerName: string; privacyPolicyUrl: string; contactName: string; contactEmail: string; contactPhone: string;
+  retentionDays: number; fields: { id: string; type: LeadFieldType; label: string; required: boolean; options: LeadFieldOption[] }[];
+  createdAt: string; createdByName: string; active: boolean; leadCount: number;
+}
+export interface LeadFieldSnapshot { id: string; type: LeadFieldType; label: string; value: string | string[]; displayValue: string; }
+export interface LeadRecord {
+  id: string; leadCode: string; botId: string; botName: string; status: 'new' | 'contacted' | 'in_progress' | 'completed';
+  statusLabel?: string; note?: string; emailStatus: 'pending' | 'sent' | 'failed'; emailAttempts: number;
+  emailLastAttemptAt: string | null; emailSentAt: string | null; emailLastError: string; emailNextAttemptAt: string | null;
+  consentVersion: number; consentAccepted: boolean; consentAcceptedAt: string; retentionDays: number;
+  createdAt: string; updatedAt: string; expiresAt: string; fields: LeadFieldSnapshot[];
+  permissions: { write: boolean; manage: boolean };
+  consentVersionId?: number | null; consentTitle?: string; consentText?: string; consentCheckboxLabel?: string;
+  controllerName?: string; resendMessageId?: string | null;
+}
 
 export interface DomainInfo { origin: string; lastConnectedAt?: string | null; lastCheckedAt?: string | null; createdAt?: string; status?: string; installed?: boolean; }
 export interface KnowledgeSummary {

@@ -21,6 +21,8 @@ const tabs = [
   { path: 'appearance', label: 'Giao diện' },
   { path: 'playground', label: 'Playground' },
   { path: 'conversations', label: 'Hội thoại' },
+  { path: 'leads', label: 'Customer Leads' },
+  { path: 'lead-capture', label: 'Lead Capture Form' },
   { path: 'analytics', label: 'Phân tích' },
   { path: 'installation', label: 'Cài đặt mã nhúng' },
   { path: 'cache', label: 'Cache AI' },

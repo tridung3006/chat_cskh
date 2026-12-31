@@ -269,6 +269,78 @@ CREATE TABLE IF NOT EXISTS ai_answer_cache (
 CREATE INDEX IF NOT EXISTS idx_answer_cache_bot_expires ON ai_answer_cache(bot_id, expires_at);
 CREATE INDEX IF NOT EXISTS idx_answer_cache_expires ON ai_answer_cache(expires_at);
 
+CREATE TABLE IF NOT EXISTS lead_consent_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  config_hash TEXT NOT NULL,
+  title TEXT NOT NULL,
+  checkbox_label TEXT NOT NULL,
+  text TEXT NOT NULL,
+  controller_name TEXT NOT NULL,
+  privacy_policy_url TEXT NOT NULL,
+  contact_name TEXT NOT NULL,
+  contact_email TEXT NOT NULL,
+  contact_phone TEXT NOT NULL,
+  retention_days INTEGER NOT NULL,
+  fields_snapshot_json TEXT NOT NULL DEFAULT '[]',
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (bot_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_lead_consent_bot ON lead_consent_versions(bot_id, version DESC);
+
+CREATE TABLE IF NOT EXISTS leads (
+  id TEXT PRIMARY KEY,
+  lead_code TEXT NOT NULL UNIQUE,
+  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+  submission_id TEXT NOT NULL,
+  fields_json TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('new','contacted','in_progress','completed')) DEFAULT 'new',
+  note TEXT NOT NULL DEFAULT '',
+  email_status TEXT NOT NULL CHECK (email_status IN ('pending','sent','failed')) DEFAULT 'pending',
+  email_attempts INTEGER NOT NULL DEFAULT 0,
+  email_last_attempt_at TEXT,
+  email_sent_at TEXT,
+  email_next_attempt_at TEXT,
+  email_last_error TEXT,
+  resend_message_id TEXT,
+  consent_version_id INTEGER REFERENCES lead_consent_versions(id) ON DELETE SET NULL,
+  consent_version INTEGER NOT NULL,
+  consent_accepted INTEGER NOT NULL CHECK (consent_accepted = 1),
+  consent_accepted_at TEXT NOT NULL,
+  consent_text TEXT NOT NULL,
+  consent_checkbox_label TEXT NOT NULL,
+  consent_title TEXT NOT NULL,
+  controller_name TEXT NOT NULL,
+  retention_days INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  UNIQUE (bot_id, submission_id)
+);
+CREATE INDEX IF NOT EXISTS idx_leads_bot_time ON leads(bot_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(bot_id, status);
+CREATE INDEX IF NOT EXISTS idx_leads_email_due ON leads(email_status, email_next_attempt_at);
+CREATE INDEX IF NOT EXISTS idx_leads_expires ON leads(expires_at);
+
+CREATE TABLE IF NOT EXISTS lead_email_settings (
+  bot_id TEXT PRIMARY KEY REFERENCES bots(id) ON DELETE CASCADE,
+  resend_api_key_enc TEXT,
+  key_last4 TEXT,
+  sender_name TEXT NOT NULL DEFAULT '',
+  sender_email TEXT NOT NULL DEFAULT '',
+  recipient_emails_json TEXT NOT NULL DEFAULT '[]',
+  cc_emails_json TEXT NOT NULL DEFAULT '[]',
+  bcc_emails_json TEXT NOT NULL DEFAULT '[]',
+  subject_template TEXT NOT NULL,
+  template_html TEXT NOT NULL,
+  last_test_status TEXT NOT NULL CHECK (last_test_status IN ('never','success','failed')) DEFAULT 'never',
+  last_test_at TEXT,
+  last_test_message TEXT,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS analytics_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,

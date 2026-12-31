@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef } from 'react';
 import widgetCss from '../../../widget/src/widget.css?raw';
 import { mountContactWidget, ensureContactFontFaces } from '../../../widget/src/widget-core.js';
 import { resolveContactWidget, buildContactWidgetFromAppearance } from '../../../shared/contact-widget.js';
+import { publicLeadCaptureConfig } from '../../../shared/lead-capture.js';
 import type { BotConfig } from '../types';
 
-export function ContactWidgetPreview({ config, device, widgetId = 'preview', startOpen = false }: { config: BotConfig; device: 'desktop' | 'mobile'; widgetId?: string; startOpen?: boolean }) {
+export function ContactWidgetPreview({ config, device, widgetId = 'preview', startOpen = false, previewLeadOpen = false }: { config: BotConfig; device: 'desktop' | 'mobile'; widgetId?: string; startOpen?: boolean; previewLeadOpen?: boolean }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const publicConfig = useMemo(() => {
     const a = config.appearance;
@@ -18,7 +19,7 @@ export function ContactWidgetPreview({ config, device, widgetId = 'preview', sta
       welcomeMessage: config.conversation.welcomeMessage, suggestedQuestions: config.conversation.suggestedQuestions,
       quickReplies: config.conversation.quickReplies.map(reply => ({ id: reply.id, label: reply.label, reply: reply.url ? '' : (reply.reply || reply.label), url: reply.url || '' })),
       offlineMessage: config.conversation.offlineMessage, fallbackMessage: config.conversation.fallbackMessage, businessHours: config.conversation.businessHours,
-      displayRules: a.displayRules, contactWidget
+      displayRules: a.displayRules, contactWidget, leadCapture: publicLeadCaptureConfig(config.leadCapture, { version: 0 })
     };
   }, [config, widgetId]);
   const serialized = JSON.stringify(publicConfig);
@@ -36,11 +37,11 @@ export function ContactWidgetPreview({ config, device, widgetId = 'preview', sta
         widgetId: `preview_${widgetId}`,
         host, cssText: widgetCss, preview: true,
         previewCompact: device === 'mobile' ? 'mobile' : 'desktop',
-        previewOpenChat: startOpen
+        previewOpenChat: startOpen, previewLeadOpen
       });
     } catch (error) { console.error('Không dựng được Live Preview', error); }
     return () => { try { instance?.destroy(); } catch {} if (host.parentNode) host.parentNode.removeChild(host); };
-  }, [serialized, device, widgetId, startOpen]);
+  }, [serialized, device, widgetId, startOpen, previewLeadOpen]);
 
   return <div ref={hostRef} className="live-widget-host" aria-label="Live Preview widget tương tác" />;
 }

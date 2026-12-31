@@ -54,6 +54,7 @@ Tất cả bảng nghiệp vụ có `bot_id` (trừ `users`, `sessions`, `ai_pro
 | Chatbot | `bots`, `bot_configs` (draft), `bot_config_versions` (snapshot publish bất biến), `bot_domains`, `bot_assets` |
 | Kiến thức | `knowledge_sources`, `knowledge_generations`, `knowledge_chunks`, `indexing_jobs` |
 | Hội thoại | `conversations`, `messages`, `feedback`, `analytics_events`, `usage_logs`, `ai_answer_cache` (cache câu trả lời generic per-bot, TTL + LRU) |
+| Lead Capture | `leads` (PII + snapshot trường/đồng ý + trạng thái xử lý/email + hạn lưu), `lead_consent_versions` (bản nội dung đồng ý bất biến theo version publish), `lead_email_settings` (Resend key mã hóa + cấu hình email per-bot) |
 | Vận hành | `audit_logs`, `settings`, `model_pricing`, `rate_limits` |
 
 ### Cấu hình draft/publish
@@ -61,6 +62,8 @@ Tất cả bảng nghiệp vụ có `bot_id` (trừ `users`, `sessions`, `ai_pro
 `bot_configs.draft_json` chứa:
 
 - `ai`: providerId, model, temperature, maxOutputTokens, contextLimit, timeoutMs, keyId (không chứa API key thật).
+- `leadCapture`: tắt mặc định; bật/tắt, copy button/title/description/submit/success, danh sách trường động (9 type, ordered, enabled/required/options), thông tin bên kiểm soát + chính sách + retention, nội dung đồng ý và cờ `consentApproved`. Chỉ được publish khi có AI Chat channel, cấu hình hợp lệ, nội dung phê duyệt không còn placeholder. `publicWidgetConfig` chỉ trả các trường enabled và không trả thông tin liên hệ nội bộ/consentApproved. Mỗi lần publish lúc bật tạo snapshot `lead_consent_versions` bất biến trong cùng transaction; lead lưu version + bản sao text/nhãn/thời điểm đồng ý; `fields_json` lưu nhãn/giá trị hiển thị tại thời điểm gửi nên đổi form không làm mất dữ liệu cũ.
+- **Lead API:** public `POST /api/public/widget/:widgetId/leads` (sau domain gate) kiểm tra feature bật, submissionId idempotent, consent/version, rate limit rồi validate field/lưu lead và `attemptLeadEmail`; `GET config` chỉ đưa public lead config xuống widget. Admin `GET/PUT /api/bots/:botId/lead-capture/email-settings`, `POST .../email-settings/test`, `GET .../consent-versions`; danh sách/chi tiết/sửa trạng thái ghi chú/retry/xóa/CSV tại `/api/leads`. `lead-service.js` gửi Resend qua HTTP, mã hóa/che key, retry worker backoff + Idempotency-Key; `purgeExpiredLeads` gọi trong retention 6h/startup. Chi tiết [LEAD-CAPTURE.md](LEAD-CAPTURE.md).
 - `instructions`: role, scope, rules, tone, language, forbiddenTopics, missingInfoRule, handoffRule.
 - `conversation`: welcomeMessage, suggestedQuestions, quickReplies, fallbackMessage, offlineMessage, businessHours.
 - `appearance`: title, subtitle, theme, màu, font, radius, width/height, position/offset (tương thích ngược cho cửa sổ chat), placeholder, showBranding, assets, contactChannels (dữ liệu cũ), displayRules và **`contactWidget`**.
