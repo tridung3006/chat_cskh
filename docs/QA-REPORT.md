@@ -244,3 +244,23 @@ Setup cách ly: server UAT `127.0.0.1:3100` (DB local), mock AI `3199`, **mock R
 - Chưa test nhiều instance worker đồng thời, tải đồng thời lớn hay DDoS; SQLite/worker thiết kế một instance; rate limit visitorId do client sinh có thể bị giả mạo, giới hạn IP/bot + proxy/WAF vẫn là lớp cần có.
 - Chưa kiểm đánh giá tác động pháp lý/chuyển dữ liệu xuyên biên giới với Resend, chưa có ý kiến luật sư; mẫu đồng ý phải Admin doanh nghiệp rà soát và phê duyệt. Chưa có cổng tự phục vụ để chủ thể dữ liệu tự yêu cầu xóa/chỉnh sửa; Admin xử lý thủ công. Không tự động hóa nghĩa vụ nộp hồ sơ Điều 21–22.
 - Chưa test email key xoay `ENCRYPTION_KEY` (key cũ sẽ không giải mã được, phải nhập lại) và chưa test xóa bot cascade trên production; API purge/delete đã test local. Chưa có test hiệu năng CSV cực lớn (giới hạn 50.000 dòng).
+
+## 10. Sửa lỗi mất focus khi chỉnh sửa Form (2026-12-31, bản sửa nóng)
+
+### Nguyên nhân gốc
+
+- `LeadCapture` truyền nguyên `previewConfig` mới sau **mỗi ký tự** vào `ContactWidgetPreview`; component serialize toàn bộ public config và effect `mountContactWidget` phụ thuộc `serialized` nên đã `destroy()` rồi mount lại **toàn bộ widget preview** sau mỗi lần gõ. Preview mở sẵn form (`previewLeadOpen`), mỗi lần mount mới lại gọi `openLeadForm()`, hàm này hẹn giờ `focus()` vào ô đầu tiên của form preview sau 30 ms → cướp focus khỏi ô Form Editor đang gõ; nên chỉ ký tự đầu tiên vào được, phải click lại từng ký tự.
+- Đã tái hiện ổn định trước khi sửa bằng Edge headless: focus ban đầu `#lc-title`, gõ liên tục `"ABC"` (delay 70 ms) → input Editor chỉ còn `"A"`, `document.activeElement` chuyển sang phần preview (DIV).
+
+### Cách sửa
+
+- `LeadCapture.tsx`: thêm `useDebouncedValue` (400 ms) cho cấu hình đưa vào preview; nối `debouncedPreviewConfig` cho cả Desktop/Mobile preview. Typing trong Editor không còn liên tục thay config của widget; preview tự cập nhật sau khi người dùng ngừng gõ khoảng 400 ms (nằm trong khuyến nghị 300–500 ms). Mọi field đi qua cùng `draft` đều được bảo vệ, không sửa riêng từng field.
+- `ContactWidgetPreview.tsx`: bọc `React.memo` để component preview không re-render theo mỗi lần parent render khi props/config đã debounce không đổi; lưu `scrollTop` của `.cs-lead-panel` trước khi destroy preview và khôi phục sau khi mount lại, nên vị trí cuộn form preview không bị nhảy về đầu khi preview cập nhật. Chỉ container preview được thay khi cấu hình đã debounce đổi; Form Editor DOM/trạng thái không bị tháo.
+- `widget/src/widget-core.js`: `openLeadForm({ focus = true })`; nhánh preview tự mở khi khởi tạo/remount gọi `openLeadForm({ focus: false })` để preview không tự cướp focus. Người dùng thực click button form ngoài preview vẫn giữ hành vi auto-focus vào field đầu; preview khi user trực tiếp click cũng vậy (listener đổi thành arrow gọi không truyền MouseEvent).
+- Không thay đổi cấu hình, API, schema hay dữ liệu lead; không sửa hành vi lưu/publish/validation/consent/email.
+
+### Kiểm thử đã chạy sau sửa
+
+- **Reproduce trước sửa fail → sau sửa pass:** cùng thao tác `#lc-title`: trước chỉ nhận `"A"` và mất focus; sau nhận `"ABC"`, focus/caret vẫn ở Editor. `npx tsc -p admin/tsconfig.json --noEmit` pass; `npm run build` pass (widget 79.2 KB); `npm test` **74/74 pass** fresh.
+- **`lead-focus-regression-qa.mjs` (Edge headless, UAT local + Shadow DOM preview):** PASS, **25 field/thao tác**: title, description, button copy, submit copy, success message; field label, placeholder, help text; type select (text↔textarea), required checkbox, field enabled checkbox; dropdown option label; controller, privacy URL, contact name/email/phone, retention; consent title/content/checkbox label; preview scroll preservation; email sender name/subject; success message preview after mock submit. Mỗi field gõ/chọn xong chờ 650 ms (> debounce 400 ms), kiểm tra **giá trị nhận đủ ký tự, activeElement vẫn là ô Editor, selectionStart/End ở cuối, page scroll không đổi**; preview cập nhật đúng title/description/button/field label/placeholder/help/option/consent/privacy URL/success message. Preview `.cs-lead-panel` scroll 180 → 180 sau cập nhật. 0 page/console error. QA chỉ sửa state trong bộ nhớ, reload/API xác nhận cấu hình backend không đổi.
+- Kiểm tra `preview` không còn auto-focus: QA trước sửa bắt được `document.activeElement` thành DIV preview; sau sửa activeElement là đúng input Editor. Các form preview/Contact Widget cũ không dùng `previewLeadOpen` không bị ảnh hưởng; real widget manual click vẫn gọi `openLeadForm()` với focus mặc định true.
