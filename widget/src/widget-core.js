@@ -521,7 +521,7 @@ export function mountContactWidget(rawCfg, options) {
     for (const el of leadPanelEl.querySelectorAll('[data-lead-close], [data-lead-cancel]')) el.disabled = leadState.sending;
     if (resetBtn) resetBtn.disabled = sending || leadState.sending;
   }
-  function openLeadForm() {
+  function openLeadForm({ focus = true } = {}) {
     if (!leadCfg || !leadPanelEl || leadState.open || sending || leadState.sending) return;
     if (!leadCfg.fields?.length) return;
     if (!leadState.submissionId) leadState.submissionId = makeLeadSubmissionId();
@@ -530,7 +530,7 @@ export function mountContactWidget(rawCfg, options) {
     if (messagesEl) messagesEl.hidden = true; if (footerEl) footerEl.hidden = true; leadPanelEl.hidden = false;
     if (leadOpenBtn) leadOpenBtn.setAttribute('aria-expanded', 'true');
     leadPanelEl.scrollTop = 0;
-    setTimeout(() => { const first = leadPanelEl.querySelector('input:not([type=checkbox]), textarea, select'); try { first?.focus({ preventScroll: true }); } catch {} }, 30);
+    if (focus) setTimeout(() => { const first = leadPanelEl.querySelector('input:not([type=checkbox]), textarea, select'); try { first?.focus({ preventScroll: true }); } catch {} }, 30);
   }
   function closeLeadForm({ focus = true } = {}) {
     if (!leadState.open || leadState.sending) return;
@@ -685,7 +685,7 @@ export function mountContactWidget(rawCfg, options) {
     root.querySelector('[data-reset-confirm-btn]')?.addEventListener('click', resetConversation);
     form?.addEventListener('submit', event => { event.preventDefault(); const q = input.value.trim(); if (!q || sending) return; input.value = ''; updateComposer(); sendQuestion(q); });
     input?.addEventListener('input', updateComposer);
-    if (leadOpenBtn) leadOpenBtn.addEventListener('click', openLeadForm);
+    if (leadOpenBtn) leadOpenBtn.addEventListener('click', () => openLeadForm());
     if (leadPanelEl) {
       leadPanelEl.addEventListener('input', handleLeadInput);
       leadPanelEl.addEventListener('change', handleLeadInput);
@@ -721,7 +721,7 @@ export function mountContactWidget(rawCfg, options) {
   launcherCss(); applyViewport(); buildChannelList(); renderLauncherVisual();
   if (hasAi) { renderAll(); updateConnectivity(); updateAutoTimer(); if (state.open) openChat('restore'); }
   if (preview && options.previewOpenChat && hasAi) openChat('auto');
-  if (preview && previewLeadOpen && leadCfg && hasAi) { if (!isChatOpen()) openChat('auto'); openLeadForm(); }
+  if (preview && previewLeadOpen && leadCfg && hasAi) { if (!isChatOpen()) openChat('auto'); openLeadForm({ focus: false }); }
   if (root.dataset.channelCount === '0' && mode !== 'ai_chat') { root.dataset.hidden = 'true'; root.style.display = 'none'; }
   if (!preview && root.dataset.hidden !== 'true') emit('widget_impression');
   if (preview) { launcherCss(); }

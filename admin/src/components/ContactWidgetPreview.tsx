@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useMemo, useRef } from 'react';
 import widgetCss from '../../../widget/src/widget.css?raw';
 import { mountContactWidget, ensureContactFontFaces } from '../../../widget/src/widget-core.js';
 import { resolveContactWidget, buildContactWidgetFromAppearance } from '../../../shared/contact-widget.js';
 import { publicLeadCaptureConfig } from '../../../shared/lead-capture.js';
 import type { BotConfig } from '../types';
 
-export function ContactWidgetPreview({ config, device, widgetId = 'preview', startOpen = false, previewLeadOpen = false }: { config: BotConfig; device: 'desktop' | 'mobile'; widgetId?: string; startOpen?: boolean; previewLeadOpen?: boolean }) {
+export const ContactWidgetPreview = memo(function ContactWidgetPreview({ config, device, widgetId = 'preview', startOpen = false, previewLeadOpen = false }: { config: BotConfig; device: 'desktop' | 'mobile'; widgetId?: string; startOpen?: boolean; previewLeadOpen?: boolean }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const leadPanelScrollRef = useRef(0);
   const publicConfig = useMemo(() => {
     const a = config.appearance;
     const rawWidget = a.contactWidget || buildContactWidgetFromAppearance(a, { mode: 'ai_chat' });
@@ -39,9 +40,15 @@ export function ContactWidgetPreview({ config, device, widgetId = 'preview', sta
         previewCompact: device === 'mobile' ? 'mobile' : 'desktop',
         previewOpenChat: startOpen, previewLeadOpen
       });
+      const leadPanel = host.shadowRoot?.querySelector('.cs-lead-panel') as HTMLElement | null;
+      if (leadPanel && leadPanelScrollRef.current) leadPanel.scrollTop = leadPanelScrollRef.current;
     } catch (error) { console.error('Không dựng được Live Preview', error); }
-    return () => { try { instance?.destroy(); } catch {} if (host.parentNode) host.parentNode.removeChild(host); };
+    return () => {
+      const leadPanel = host.shadowRoot?.querySelector('.cs-lead-panel') as HTMLElement | null;
+      if (leadPanel) leadPanelScrollRef.current = leadPanel.scrollTop;
+      try { instance?.destroy(); } catch {} if (host.parentNode) host.parentNode.removeChild(host);
+    };
   }, [serialized, device, widgetId, startOpen, previewLeadOpen]);
 
   return <div ref={hostRef} className="live-widget-host" aria-label="Live Preview widget tương tác" />;
-}
+});

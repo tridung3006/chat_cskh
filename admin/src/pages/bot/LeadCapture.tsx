@@ -36,6 +36,16 @@ const emailPayload = (form: EmailFormState) => ({
   subjectTemplate: form.subjectTemplate, templateHtml: form.templateHtml
 });
 const legalPolicyUrl = 'https://congbao.chinhphu.vn/van-ban/luat-so-91-2025-qh15-45578.htm';
+const PREVIEW_DEBOUNCE_MS = 400;
+
+function useDebouncedValue<T>(value: T, delay: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delay);
+    return () => window.clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
+}
 
 export function LeadCapture() {
   const { bot, setBot } = useBot();
@@ -71,6 +81,8 @@ export function LeadCapture() {
   const blocker = useUnsavedChanges(dirty);
   const hasAi = contactWidgetNeedsAi(draft.appearance.contactWidget);
   const previewConfig = useMemo(() => ({ ...draft, leadCapture: { ...draft.leadCapture, enabled: true } }), [draft]);
+  // Keep the editable controls mounted while the live preview catches up after typing stops.
+  const debouncedPreviewConfig = useDebouncedValue(previewConfig, PREVIEW_DEBOUNCE_MS);
 
   const updateLead = (patch: Partial<BotConfig['leadCapture']>) => setDraft(prev => ({ ...prev, leadCapture: { ...prev.leadCapture, ...patch } }));
   const updatePrivacy = (patch: Partial<BotConfig['leadCapture']['privacy']>) => setDraft(prev => ({ ...prev, leadCapture: { ...prev.leadCapture, consentApproved: false, privacy: { ...prev.leadCapture.privacy, ...patch } } }));
@@ -284,7 +296,7 @@ export function LeadCapture() {
           <div className="preview-toolbar"><span className="preview-toolbar-label"><span className="dot" style={{ background: '#1f8a62' }} />Xem trước form</span><Segmented value={device} options={[{ value: 'desktop', label: 'Desktop', icon: Monitor }, { value: 'mobile', label: 'Mobile', icon: Smartphone }]} onChange={value => setDevice(value)} /></div>
           {(lc.enabled || tab !== 'form') && !hasAi && <div className="notice warning" style={{ margin: '10px 12px 0' }}><AlertCircle size={15} aria-hidden /><span>Chatbot chưa có kênh AI Chat đang bật nên chưa thể hiển thị form trong widget. Bật AI Chat trong Giao diện → Contact Widget.</span></div>}
           {!lc.enabled && <div className="notice info" style={{ margin: '10px 12px 0' }}><AlertCircle size={15} aria-hidden /><span>Preview đang bật form để bạn thiết kế thử, dù công tắc thực tế đang tắt.</span></div>}
-          {device === 'desktop' ? <div className="preview-canvas desktop contact-preview-canvas"><div className="preview-site-copy" aria-hidden><span className="preview-site-kicker">Website mẫu</span><div className="preview-site-line wide" /><div className="preview-site-line" /><div className="preview-site-line short" /></div><ContactWidgetPreview config={previewConfig} device="desktop" widgetId={bot.widgetId} startOpen previewLeadOpen /></div> : <div className="preview-canvas contact-preview-canvas mobile"><div className="phone-frame contact-phone-frame"><div className="phone-screen contact-phone-screen"><div className="contact-phone-site" aria-hidden><span className="contact-phone-brand" /><span className="contact-phone-line wide" /><span className="contact-phone-line" /></div><div className="contact-phone-widget"><ContactWidgetPreview config={previewConfig} device="mobile" widgetId={bot.widgetId} startOpen previewLeadOpen /></div></div></div></div>}
+          {device === 'desktop' ? <div className="preview-canvas desktop contact-preview-canvas"><div className="preview-site-copy" aria-hidden><span className="preview-site-kicker">Website mẫu</span><div className="preview-site-line wide" /><div className="preview-site-line" /><div className="preview-site-line short" /></div><ContactWidgetPreview config={debouncedPreviewConfig} device="desktop" widgetId={bot.widgetId} startOpen previewLeadOpen /></div> : <div className="preview-canvas contact-preview-canvas mobile"><div className="phone-frame contact-phone-frame"><div className="phone-screen contact-phone-screen"><div className="contact-phone-site" aria-hidden><span className="contact-phone-brand" /><span className="contact-phone-line wide" /><span className="contact-phone-line" /></div><div className="contact-phone-widget"><ContactWidgetPreview config={debouncedPreviewConfig} device="mobile" widgetId={bot.widgetId} startOpen previewLeadOpen /></div></div></div></div>}
           <div className="preview-stage-foot"><span>Form inline trong cửa sổ chat — không chuyển trang</span><span>{formatNumber(lc.fields.filter(field => field.enabled).length)} trường đang bật</span></div>
         </aside>
       </div>
