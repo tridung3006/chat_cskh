@@ -1,4 +1,5 @@
 import { escapeHtml, renderMarkdown } from '../../shared/markdown.js';
+import { makeLeadSubmissionId, validateLeadValues } from '../../shared/lead-capture.js';
 
 const ICONS = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -26,6 +27,8 @@ const ICONS = {
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 4.5 6.5 4.5 9S15 17.8 12 21c-3-3.2-4.5-6.5-4.5-9S9 6.2 12 3z"/>',
   location: '<path d="M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/>'
+  ,lead: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M16 11h6"/>'
+  ,check: '<path d="M20 6 9 17l-5-5"/>'
 };
 const SHADOWS = { none: 'none', soft: '0 5px 18px rgba(15,23,42,.2),0 1px 4px rgba(15,23,42,.12)', medium: '0 10px 28px rgba(15,23,42,.26),0 2px 6px rgba(15,23,42,.15)', strong: '0 18px 44px rgba(15,23,42,.34),0 3px 9px rgba(15,23,42,.2)' };
 const DEFAULT_LAUNCHER = { icon: 'phone', iconAssetId: null, openIcon: 'close', openAssetId: null, imageMode: 'icon_with_background', iconSize: 28, iconAlign: 'center', backgroundColor: '#16181d', backgroundOpacity: 1, hoverBackgroundColor: '#272b33', iconColor: '#ffffff', width: 64, height: 64, borderRadius: 9999, borderWidth: 0, borderColor: '#ffffff', shadow: 'soft', hoverEffect: 'scale', hoverScale: 1.04, clickAnimation: true, openEffect: 'scale', changeIconOnOpen: true, autoCollapse: true, autoCollapseDelayMs: 5000, zIndex: 2147483000, cornerDesktop: 'right', offsetDesktopX: 32, offsetDesktopY: 32, cornerMobile: 'right', offsetMobileX: 16, offsetMobileY: 16 };
@@ -93,7 +96,7 @@ export function allowedByDisplayRules(cfg, loc = location, width = window.innerW
 }
 
 export function mountContactWidget(rawCfg, options) {
-  const { apiBase, host, cssText, fontFaces = '', preview = false, previewCompact = null, onEvent = null } = options;
+  const { apiBase, host, cssText, fontFaces = '', preview = false, previewCompact = null, onEvent = null, previewLeadOpen = false } = options;
   if (!host) throw new Error('Thiếu host cho widget.');
   const cfg = { ...rawCfg };
   const cw = cfg.contactWidget || {};
@@ -110,6 +113,7 @@ export function mountContactWidget(rawCfg, options) {
   const initial = (String(cfg.title || 'A').trim()[0] || 'A').toUpperCase();
   const channelsAll = (cw.channels || []).map(channel => ({ ...channel, style: { ...defaults, ...(channel.style || {}) } }));
   const hasAi = mode !== 'contact_only' && (mode === 'ai_chat' || channelsAll.some(ch => ch.enabled && ch.action?.type === 'ai_chat'));
+  const leadCfg = hasAi && cfg.leadCapture?.enabled ? cfg.leadCapture : null;
 
   let compact = previewCompact !== null ? previewCompact === 'mobile' : window.innerWidth <= 767;
   let device = compact ? 'mobile' : 'desktop';
@@ -152,9 +156,11 @@ export function mountContactWidget(rawCfg, options) {
         <div class="cs-head-actions"><button type="button" class="cs-header-btn" data-reset aria-label="Bắt đầu cuộc trò chuyện mới" title="Cuộc trò chuyện mới">${icon('reset', 17)}</button><button type="button" class="cs-header-btn" data-close aria-label="Đóng trò chuyện" title="Đóng">${icon('close', 18)}</button></div>
       </header>
       <div class="cs-offline" data-offline hidden></div>
+      ${leadCfg ? '<section class="cs-lead-panel" data-lead-panel hidden aria-label="Biểu mẫu để lại thông tin"></section>' : ''}
       <div class="cs-messages" data-messages role="log" aria-live="polite" aria-relevant="additions text" aria-label="Nội dung trò chuyện"></div>
       <footer class="cs-footer">
         <div class="cs-local-notice" data-notice hidden role="status"></div>
+        ${leadCfg ? `<div class="cs-lead-launcher" data-lead-launcher><button type="button" class="cs-lead-trigger" data-lead-open aria-haspopup="dialog" aria-expanded="false">${icon('lead', 14)}<span>${escapeHtml(leadCfg.buttonText || 'Để lại thông tin tư vấn')}</span></button></div>` : ''}
         <div class="cs-reset-confirm" data-reset-confirm hidden><span>Bắt đầu cuộc trò chuyện mới?</span><div><button type="button" class="cs-confirm-btn" data-reset-cancel>Hủy</button><button type="button" class="cs-confirm-btn primary" data-reset-confirm-btn>Bắt đầu lại</button></div></div>
         <form class="cs-form" data-form novalidate><input class="cs-input" data-input type="text" maxlength="1000" autocomplete="off" placeholder="${escapeHtml(cfg.placeholder || 'Nhập tin nhắn...')}" aria-label="Nhập tin nhắn" /><button class="cs-send" data-send type="submit" aria-label="Gửi tin nhắn" disabled>${icon('send', 18)}</button></form>
         ${cfg.showBranding ? '<div class="cs-branding">Được vận hành bởi Chat Studio</div>' : ''}
@@ -171,6 +177,10 @@ export function mountContactWidget(rawCfg, options) {
   const messagesEl = root.querySelector('[data-messages]');
   const offlineEl = root.querySelector('[data-offline]');
   const noticeEl = root.querySelector('[data-notice]');
+  const footerEl = root.querySelector('.cs-footer');
+  const leadPanelEl = root.querySelector('[data-lead-panel]');
+  const leadLauncherEl = root.querySelector('[data-lead-launcher]');
+  const leadOpenBtn = root.querySelector('[data-lead-open]');
   const input = root.querySelector('[data-input]');
   const sendBtn = root.querySelector('[data-send]');
   const form = root.querySelector('[data-form]');
@@ -194,9 +204,18 @@ export function mountContactWidget(rawCfg, options) {
     return m;
   }) : [];
   const state = { conversationId: typeof saved?.conversationId === 'string' ? saved.conversationId : null, token: typeof saved?.token === 'string' ? saved.token : null, messages: restoredMessages, open: Boolean(saved?.open), autoOpened: Boolean(saved?.autoOpened), menuOpen: false, feedbackBusy: false };
+  const leadState = { open: false, values: {}, consent: false, submissionId: null, errors: {}, error: '', sending: false, success: false, successMessage: '' };
+  if (leadCfg) {
+    for (const field of leadCfg.fields || []) {
+      const savedValue = saved?.lead?.values?.[field.id];
+      if (Array.isArray(savedValue) && field.type === 'checkbox') leadState.values[field.id] = savedValue.filter(value => typeof value === 'string').slice(0, 40);
+      else if (typeof savedValue === 'string') leadState.values[field.id] = savedValue.slice(0, 5000);
+    }
+    if (typeof saved?.lead?.submissionId === 'string' && /^[A-Za-z0-9_-]{8,100}$/.test(saved.lead.submissionId)) leadState.submissionId = saved.lead.submissionId;
+  }
   let sending = false, autoTimer = null, collapseTimer = null, noticeTimer = null, framePending = null, destroyed = false;
 
-  function persist() { if (preview) return; try { sessionStorage.setItem(sessionKey, JSON.stringify({ conversationId: state.conversationId, token: state.token, messages: state.messages.slice(-80), open: state.open, autoOpened: state.autoOpened })); } catch {} }
+  function persist() { if (preview) return; try { sessionStorage.setItem(sessionKey, JSON.stringify({ conversationId: state.conversationId, token: state.token, messages: state.messages.slice(-80), open: state.open, autoOpened: state.autoOpened, lead: leadCfg ? { values: leadState.values, submissionId: leadState.submissionId } : undefined })); } catch {} }
   function emit(event, extra = {}) {
     if (preview) return;
     try {
@@ -350,6 +369,8 @@ export function mountContactWidget(rawCfg, options) {
   }
   function closeChat() {
     if (!hasAi || !windowEl || !isChatOpen()) return;
+    if (leadState.sending) return;
+    if (leadState.open) closeLeadForm({ focus: false });
     state.open = false; root.dataset.open = 'false'; windowEl.setAttribute('aria-hidden', 'true'); windowEl.style.pointerEvents = ''; resetConfirm && (resetConfirm.hidden = true); persist();
     try { launcher.focus({ preventScroll: true }); } catch {}
   }
@@ -395,13 +416,214 @@ export function mountContactWidget(rawCfg, options) {
   }
   function renderAll() { if (!messagesEl) return; messagesEl.replaceChildren(); if (!state.messages.length) { const welcome = makeWelcome(); if (welcome.childElementCount) messagesEl.append(welcome); } for (const msg of state.messages) messagesEl.append(createMessageNode(msg)); scrollBottom(); }
   function scheduleStreamRender(msg, row) { if (framePending) return; framePending = requestAnimationFrame(() => { framePending = null; const bubble = row?.querySelector('[data-bubble]'); if (bubble) bubble.innerHTML = renderMarkdown(msg.content || ''); scrollBottom(); }); }
-  function updateComposer() { if (!sendBtn || !input) return; sendBtn.disabled = sending || !input.value.trim() || navigator.onLine === false; if (resetBtn) resetBtn.disabled = sending; }
+  function updateComposer() {
+    if (leadPanelEl && leadState.open) updateLeadFormUI();
+    if (leadOpenBtn) leadOpenBtn.disabled = sending || leadState.sending;
+    if (!sendBtn || !input) return; sendBtn.disabled = sending || !input.value.trim() || navigator.onLine === false; if (resetBtn) resetBtn.disabled = sending || leadState.sending;
+  }
   function updateConnectivity() {
     if (!offlineEl) return; const networkOffline = navigator.onLine === false; const hours = cfg.businessHours || {}; const hoursOffline = Boolean(hours.enabled) && !inBusinessHours(hours);
     let text = ''; if (networkOffline) text = 'Bạn đang mất kết nối mạng. Kiểm tra kết nối và thử lại.'; else if (hoursOffline && cfg.offlineMessage) text = String(cfg.offlineMessage);
     offlineEl.textContent = text; offlineEl.hidden = !text; updateComposer();
   }
-  function resetConversation() { if (sending) return; state.messages = []; state.conversationId = null; state.token = null; if (resetConfirm) resetConfirm.hidden = true; persist(); renderAll(); updateComposer(); setTimeout(() => { try { input?.focus({ preventScroll: true }); } catch {} }, 30); }
+
+  function leadFieldControlHtml(field) {
+    const fid = escapeHtml(field.id);
+    const id = `cs-lead-field-${fid}`;
+    const errorId = `cs-lead-error-${fid}`;
+    const helpId = field.helpText ? `cs-lead-help-${fid}` : '';
+    const describedBy = [errorId, helpId].filter(Boolean).join(' ');
+    const label = escapeHtml(field.label || 'Trường thông tin');
+    const requiredMark = field.required ? '<span class="cs-lead-required" aria-hidden="true">*</span>' : '';
+    const placeholder = escapeHtml(field.placeholder || '');
+    const help = field.helpText ? `<div class="cs-lead-help" id="${helpId}">${escapeHtml(field.helpText)}</div>` : '';
+    const error = `<div class="cs-lead-error" id="${errorId}" data-lead-error="${fid}" role="alert" hidden></div>`;
+    if (field.type === 'radio' || field.type === 'checkbox') {
+      const options = (field.options || []).map(option => `<label class="cs-lead-option"><input type="${field.type}" name="lead-${fid}" value="${escapeHtml(option.id)}" data-lead-field="${fid}" /><span>${escapeHtml(option.label)}</span></label>`).join('');
+      return `<fieldset class="cs-lead-group cs-lead-field" aria-describedby="${describedBy}"><legend class="cs-lead-label">${label}${requiredMark}</legend><div class="cs-lead-options">${options}</div>${help}${error}</fieldset>`;
+    }
+    let control = '';
+    if (field.type === 'textarea') {
+      control = `<textarea class="cs-lead-textarea" id="${id}" data-lead-field="${fid}" rows="3" maxlength="5000" placeholder="${placeholder}" aria-describedby="${describedBy}"></textarea>`;
+    } else if (field.type === 'select') {
+      const options = (field.options || []).map(option => `<option value="${escapeHtml(option.id)}">${escapeHtml(option.label)}</option>`).join('');
+      control = `<select class="cs-lead-select" id="${id}" data-lead-field="${fid}" aria-describedby="${describedBy}"><option value="">${escapeHtml(field.placeholder || 'Chọn một lựa chọn')}</option>${options}</select>`;
+    } else {
+      const inputType = field.type === 'phone' ? 'tel' : ['email', 'date', 'number'].includes(field.type) ? field.type : 'text';
+      const inputMode = field.type === 'phone' ? ' inputmode="tel"' : field.type === 'email' ? ' inputmode="email"' : field.type === 'number' ? ' inputmode="decimal"' : '';
+      const autoComplete = field.id === 'full_name' ? ' name' : field.type === 'phone' ? ' tel' : field.type === 'email' ? ' email' : ' off';
+      const maxlength = field.type === 'text' ? ' maxlength="300"' : field.type === 'phone' ? ' maxlength="40"' : field.type === 'email' ? ' maxlength="254"' : '';
+      control = `<input class="cs-lead-input" id="${id}" data-lead-field="${fid}" type="${inputType}"${inputMode}${maxlength} autocomplete="${autoComplete}" placeholder="${placeholder}" aria-describedby="${describedBy}" />`;
+    }
+    return `<div class="cs-lead-field"><label class="cs-lead-label" for="${id}">${label}${requiredMark}</label>${control}${help}${error}</div>`;
+  }
+
+  function renderLeadPanel() {
+    if (!leadPanelEl || !leadCfg) return;
+    const consent = leadCfg.consent || {};
+    if (leadState.success) {
+      leadPanelEl.innerHTML = `<div class="cs-lead-success" role="status"><div class="cs-lead-success-icon">${icon('check', 24)}</div><h2 class="cs-lead-title">${escapeHtml(leadCfg.successMessage || 'Cảm ơn bạn!')}</h2><button type="button" class="cs-lead-continue" data-lead-continue>Tiếp tục trò chuyện</button></div>`;
+      return;
+    }
+    const privacyUrl = safeHttpUrl(leadCfg.privacyPolicyUrl || '');
+    const fields = (leadCfg.fields || []).map(leadFieldControlHtml).join('');
+    leadPanelEl.innerHTML = `<div class="cs-lead-head"><div><h2 class="cs-lead-title">${escapeHtml(leadCfg.title || 'Để lại thông tin')}</h2>${leadCfg.description ? `<p class="cs-lead-desc">${escapeHtml(leadCfg.description)}</p>` : ''}</div><button type="button" class="cs-lead-close" data-lead-close aria-label="Đóng biểu mẫu thông tin">${icon('close', 18)}</button></div>
+      <form class="cs-lead-form" data-lead-form novalidate>
+        <div class="cs-lead-fields">${fields}</div>
+        <div class="cs-lead-consent"><div class="cs-lead-consent-title">${escapeHtml(consent.title || '')}</div><div class="cs-lead-consent-text">${escapeHtml(consent.text || '')}</div>${privacyUrl ? `<a class="cs-lead-privacy" href="${escapeHtml(privacyUrl)}" target="_blank" rel="noopener noreferrer">Xem chính sách bảo mật</a>` : ''}<label class="cs-lead-consent-check"><input type="checkbox" data-lead-consent autocomplete="off" /><span>${escapeHtml(consent.checkboxLabel || '')}</span></label><div class="cs-lead-error" data-lead-consent-error role="alert" hidden></div></div>
+        <div class="cs-lead-error" data-lead-form-error role="alert" hidden></div>
+        <div class="cs-lead-actions"><button type="button" class="cs-lead-cancel" data-lead-cancel>Đóng</button><button type="submit" class="cs-lead-submit" data-lead-submit disabled><span class="cs-lead-spinner" aria-hidden="true"></span><span data-lead-submit-label>${escapeHtml(leadCfg.submitText || 'Gửi thông tin')}</span></button></div>
+      </form>`;
+    const leadFormEl = leadPanelEl.querySelector('[data-lead-form]');
+    for (const control of leadPanelEl.querySelectorAll('[data-lead-field]')) {
+      const field = (leadCfg.fields || []).find(item => item.id === control.dataset.leadField);
+      const value = leadState.values[control.dataset.leadField];
+      if (!field) continue;
+      if (field.type === 'checkbox') control.checked = Array.isArray(value) && value.includes(control.value);
+      else if (field.type === 'radio') control.checked = value === control.value;
+      else control.value = typeof value === 'string' ? value : '';
+    }
+    const consentInput = leadPanelEl.querySelector('[data-lead-consent]'); if (consentInput) consentInput.checked = leadState.consent;
+    if (leadFormEl) { for (const message of Object.entries(leadState.errors || {})) setLeadFieldError(message[0], message[1]); setLeadGeneralError(leadState.error || ''); }
+    updateLeadFormUI();
+  }
+
+  function setLeadFieldError(fieldId, message) {
+    if (!leadPanelEl) return;
+    const errorEl = leadPanelEl.querySelector(`[data-lead-error="${fieldId}"]`);
+    if (errorEl) { errorEl.textContent = message || ''; errorEl.hidden = !message; }
+    for (const control of leadPanelEl.querySelectorAll(`[data-lead-field="${fieldId}"]`)) {
+      if (message) control.setAttribute('aria-invalid', 'true'); else control.removeAttribute('aria-invalid');
+    }
+  }
+  function setLeadGeneralError(message) {
+    if (!leadPanelEl) return;
+    const errorEl = leadPanelEl.querySelector('[data-lead-form-error]');
+    if (errorEl) { errorEl.textContent = message || ''; errorEl.hidden = !message; }
+  }
+  function setLeadConsentError(message) {
+    if (!leadPanelEl) return;
+    const errorEl = leadPanelEl.querySelector('[data-lead-consent-error]');
+    if (errorEl) { errorEl.textContent = message || ''; errorEl.hidden = !message; }
+  }
+  function clearLeadFieldError(fieldId) {
+    if (!leadState.errors[fieldId]) return;
+    delete leadState.errors[fieldId]; setLeadFieldError(fieldId, '');
+  }
+  function updateLeadFormUI() {
+    if (!leadPanelEl) return;
+    const submit = leadPanelEl.querySelector('[data-lead-submit]');
+    if (submit) { submit.disabled = leadState.sending || !leadState.consent; submit.dataset.loading = String(leadState.sending); submit.setAttribute('aria-busy', String(leadState.sending)); }
+    for (const el of leadPanelEl.querySelectorAll('[data-lead-form] input, [data-lead-form] select, [data-lead-form] textarea')) {
+      if (el.hasAttribute('data-lead-consent')) el.disabled = leadState.sending;
+      else el.disabled = leadState.sending;
+    }
+    for (const el of leadPanelEl.querySelectorAll('[data-lead-close], [data-lead-cancel]')) el.disabled = leadState.sending;
+    if (resetBtn) resetBtn.disabled = sending || leadState.sending;
+  }
+  function openLeadForm() {
+    if (!leadCfg || !leadPanelEl || leadState.open || sending || leadState.sending) return;
+    if (!leadCfg.fields?.length) return;
+    if (!leadState.submissionId) leadState.submissionId = makeLeadSubmissionId();
+    leadState.open = true; leadState.consent = false; leadState.errors = {}; leadState.error = '';
+    renderLeadPanel();
+    if (messagesEl) messagesEl.hidden = true; if (footerEl) footerEl.hidden = true; leadPanelEl.hidden = false;
+    if (leadOpenBtn) leadOpenBtn.setAttribute('aria-expanded', 'true');
+    leadPanelEl.scrollTop = 0;
+    setTimeout(() => { const first = leadPanelEl.querySelector('input:not([type=checkbox]), textarea, select'); try { first?.focus({ preventScroll: true }); } catch {} }, 30);
+  }
+  function closeLeadForm({ focus = true } = {}) {
+    if (!leadState.open || leadState.sending) return;
+    leadState.open = false;
+    if (leadState.success) { leadState.success = false; leadState.successMessage = ''; }
+    else { leadState.consent = false; leadState.errors = {}; leadState.error = ''; }
+    if (leadPanelEl) leadPanelEl.hidden = true;
+    if (messagesEl) messagesEl.hidden = false; if (footerEl) footerEl.hidden = false;
+    if (leadOpenBtn) leadOpenBtn.setAttribute('aria-expanded', 'false');
+    persist(); updateComposer();
+    if (focus) setTimeout(() => { try { input?.focus({ preventScroll: true }); } catch {} }, 30);
+  }
+  function resetLeadDraft() {
+    leadState.open = false; leadState.values = {}; leadState.consent = false; leadState.submissionId = null;
+    leadState.errors = {}; leadState.error = ''; leadState.success = false; leadState.successMessage = '';
+    if (leadPanelEl) leadPanelEl.hidden = true; if (messagesEl) messagesEl.hidden = false; if (footerEl) footerEl.hidden = false;
+    if (leadOpenBtn) leadOpenBtn.setAttribute('aria-expanded', 'false');
+  }
+  function handleLeadInput(event) {
+    if (!leadPanelEl || !leadState.open || leadState.sending) return;
+    const target = event.target;
+    if (target?.matches?.('[data-lead-consent]')) {
+      leadState.consent = target.checked;
+      if (target.checked) setLeadConsentError('');
+      updateLeadFormUI(); return;
+    }
+    const fieldControl = target?.closest?.('[data-lead-field]'); if (!fieldControl) return;
+    const fieldId = fieldControl.dataset.leadField; const field = (leadCfg.fields || []).find(item => item.id === fieldId); if (!field) return;
+    if (field.type === 'checkbox') {
+      leadState.values[fieldId] = [...leadPanelEl.querySelectorAll(`[data-lead-field="${fieldId}"]:checked`)].map(input => input.value);
+    } else if (field.type === 'radio') {
+      if (fieldControl.checked) leadState.values[fieldId] = fieldControl.value;
+    } else leadState.values[fieldId] = fieldControl.value;
+    clearLeadFieldError(fieldId); if (leadState.error) { leadState.error = ''; setLeadGeneralError(''); }
+    persist(); updateLeadFormUI();
+  }
+  async function submitLeadForm() {
+    if (!leadState.open || leadState.sending || !leadPanelEl) return;
+    leadState.consent = Boolean(leadPanelEl.querySelector('[data-lead-consent]')?.checked);
+    leadState.error = ''; setLeadGeneralError(''); setLeadConsentError('');
+    const validation = validateLeadValues(leadCfg.fields || [], leadState.values);
+    leadState.errors = validation.errors || {};
+    for (const el of leadPanelEl.querySelectorAll('[data-lead-field]')) {
+      const fieldId = el.dataset.leadField;
+      setLeadFieldError(fieldId, leadState.errors[fieldId] || '');
+    }
+    if (!validation.ok) {
+      const firstId = Object.keys(leadState.errors)[0];
+      const first = leadPanelEl.querySelector(`[data-lead-field="${firstId}"]`);
+      try { first?.focus({ preventScroll: true }); first?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }); } catch {}
+      return;
+    }
+    if (!leadState.consent) {
+      setLeadConsentError('Bạn cần chủ động đánh dấu đồng ý trước khi gửi thông tin.');
+      leadPanelEl.querySelector('[data-lead-consent]')?.focus();
+      return;
+    }
+    if (!preview && navigator.onLine === false) { leadState.error = 'Bạn đang mất kết nối mạng. Vui lòng kiểm tra kết nối và thử lại.'; setLeadGeneralError(leadState.error); return; }
+    leadState.sending = true; updateLeadFormUI(); persist();
+    try {
+      if (preview) {
+        await new Promise(resolve => setTimeout(resolve, 350));
+        leadState.success = true; leadState.successMessage = leadCfg.successMessage; leadState.values = {}; leadState.consent = false; leadState.submissionId = null;
+      } else {
+        if (!leadState.submissionId) leadState.submissionId = makeLeadSubmissionId();
+        const response = await fetch(`${apiBase}/api/public/widget/${encodeURIComponent(options.widgetId)}/leads`, {
+          method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ visitorId, submissionId: leadState.submissionId, consentAccepted: true, consentVersion: leadCfg.version || 0, data: validation.values })
+        });
+        let data = null; try { data = await response.json(); } catch {}
+        if (!response.ok) {
+          if (data?.fieldErrors) for (const [fieldId, message] of Object.entries(data.fieldErrors)) { leadState.errors[fieldId] = message; setLeadFieldError(fieldId, message); }
+          if (data?.code === 'CONSENT_REQUIRED') setLeadConsentError(data.error || 'Bạn cần đồng ý trước khi gửi.');
+          else if (data?.code === 'CONSENT_VERSION_CHANGED') setLeadGeneralError(data.error || 'Nội dung đồng ý đã thay đổi. Vui lòng đóng và tải lại trang.');
+          else if (!data?.fieldErrors) { leadState.error = data?.error || 'Không thể gửi thông tin. Vui lòng thử lại.'; setLeadGeneralError(leadState.error); }
+          return;
+        }
+        leadState.success = true; leadState.successMessage = data?.message || leadCfg.successMessage;
+        leadState.values = {}; leadState.consent = false; leadState.errors = {}; leadState.submissionId = null;
+      }
+    } catch {
+      leadState.error = 'Không thể gửi thông tin lúc này. Vui lòng kiểm tra mạng và thử lại.'; setLeadGeneralError(leadState.error);
+    } finally {
+      leadState.sending = false;
+      if (leadState.success) { persist(); renderLeadPanel(); }
+      else { persist(); updateLeadFormUI(); }
+    }
+  }
+  function resetConversation() {
+    if (sending || leadState.sending) return;
+    state.messages = []; state.conversationId = null; state.token = null; if (resetConfirm) resetConfirm.hidden = true;
+    resetLeadDraft(); persist(); renderAll(); updateComposer(); setTimeout(() => { try { input?.focus({ preventScroll: true }); } catch {} }, 30);
+  }
   async function sendQuestion(questionInput, opts = {}) {
     const question = String(questionInput || '').trim().replace(/\0/g, ''); if (sending) return;
     if (!preview && navigator.onLine === false) { updateConnectivity(); return; }
@@ -458,17 +680,27 @@ export function mountContactWidget(rawCfg, options) {
   });
   if (hasAi) {
     root.querySelector('[data-close]')?.addEventListener('click', closeChat);
-    resetBtn?.addEventListener('click', () => { if (sending) return; resetConfirm.hidden = !resetConfirm.hidden; });
+    resetBtn?.addEventListener('click', () => { if (sending || leadState.sending) return; resetConfirm.hidden = !resetConfirm.hidden; });
     root.querySelector('[data-reset-cancel]')?.addEventListener('click', () => { resetConfirm.hidden = true; });
     root.querySelector('[data-reset-confirm-btn]')?.addEventListener('click', resetConversation);
     form?.addEventListener('submit', event => { event.preventDefault(); const q = input.value.trim(); if (!q || sending) return; input.value = ''; updateComposer(); sendQuestion(q); });
     input?.addEventListener('input', updateComposer);
+    if (leadOpenBtn) leadOpenBtn.addEventListener('click', openLeadForm);
+    if (leadPanelEl) {
+      leadPanelEl.addEventListener('input', handleLeadInput);
+      leadPanelEl.addEventListener('change', handleLeadInput);
+      leadPanelEl.addEventListener('submit', event => { if (event.target?.matches?.('[data-lead-form]')) { event.preventDefault(); submitLeadForm(); } });
+      leadPanelEl.addEventListener('click', event => {
+        if (event.target?.closest?.('[data-lead-close], [data-lead-cancel], [data-lead-continue]')) { event.preventDefault(); closeLeadForm(); }
+      });
+    }
   }
   channelListEl.addEventListener('pointerenter', () => { if (isMenuOpen() && collapseTimer) { clearTimeout(collapseTimer); collapseTimer = null; } });
   channelListEl.addEventListener('pointerleave', () => { if (isMenuOpen()) scheduleAutoCollapse(); });
   const onDocPointerDown = event => { if (isMenuOpen() && !event.composedPath().includes(host)) closeMenu(false); };
   const onDocKeyDown = event => {
     if (event.key === 'Escape') {
+      if (leadState.open) { if (!leadState.sending) closeLeadForm(); return; }
       if (isChatOpen()) { if (resetConfirm && !resetConfirm.hidden) { resetConfirm.hidden = true; return; } closeChat(); return; }
       if (isMenuOpen()) { closeMenu(true); return; }
     }
@@ -489,6 +721,7 @@ export function mountContactWidget(rawCfg, options) {
   launcherCss(); applyViewport(); buildChannelList(); renderLauncherVisual();
   if (hasAi) { renderAll(); updateConnectivity(); updateAutoTimer(); if (state.open) openChat('restore'); }
   if (preview && options.previewOpenChat && hasAi) openChat('auto');
+  if (preview && previewLeadOpen && leadCfg && hasAi) { if (!isChatOpen()) openChat('auto'); openLeadForm(); }
   if (root.dataset.channelCount === '0' && mode !== 'ai_chat') { root.dataset.hidden = 'true'; root.style.display = 'none'; }
   if (!preview && root.dataset.hidden !== 'true') emit('widget_impression');
   if (preview) { launcherCss(); }
