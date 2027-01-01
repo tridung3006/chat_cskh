@@ -11,7 +11,7 @@ Phiên bản 2.0 thay thế kiến trúc đơn chatbot (một `settings.enc` + m
 - **Mỗi chatbot có 9 tab:** Tổng quan, Cấu hình AI, Knowledge Base, Giao diện, Playground, Hội thoại, Phân tích, Cài đặt mã nhúng, Thiết lập.
 - **AI providers:** DeepSeek, OpenAI, Google Gemini, Anthropic và endpoint tương thích OpenAI (custom). Key tập trung hoặc key riêng theo chatbot, mã hóa AES-256-GCM. Hỗ trợ streaming SSE, timeout, temperature, max tokens, context limit, test connection.
 - **Bot Instructions có cấu trúc:** vai trò, phạm vi, quy tắc trả lời, giọng điệu, ngôn ngữ, chủ đề cấm, xử lý khi thiếu thông tin, chuyển nhân viên. Lưu nháp, publish, lịch sử phiên bản, khôi phục vào bản nháp.
-- **Knowledge Base độc lập:** Website Crawl, URL cụ thể, Sitemap, tệp PDF/DOCX/XLSX/TXT/CSV/Markdown, nội dung nhập tay, FAQ. Trạng thái nguồn, lỗi, retry, preview, tìm kiếm, re-index từng nguồn/toàn bộ, indexing nền.
+- **Knowledge Base độc lập:** Website Crawl, URL cụ thể, Sitemap, tệp PDF/DOCX/XLSX/TXT/CSV/Markdown, nội dung nhập tay, FAQ. **Tải tệp hàng loạt:** chọn nhiều tệp trong một lượt (mặc định tối đa 20 tệp), upload tuần tự từng tệp thành nguồn riêng, giới hạn mặc định **25 MiB mỗi tệp** (cấu hình `KNOWLEDGE_UPLOAD_MAX_BYTES` tới 64 MiB; `.env` cũ có `UPLOAD_MAX_BYTES=10485760` không còn chặn nhầm tệp 13 MB), hiển thị tiến độ, bỏ từng tệp trước khi gửi và giữ lại tệp lỗi để thử lại. Trạng thái nguồn, lỗi, retry, preview, tìm kiếm, re-index từng nguồn/toàn bộ, indexing nền.
 - **RAG theo thế hệ:** mỗi lần lập chỉ mục tạo generation mới và chỉ chuyển active sau khi thành công; lỗi giữ nguyên phiên bản cũ. Tìm kiếm từ khóa BM25 tiếng Việt có dấu/không dấu, ưu tiên nguồn “chính thức”, chỉ gửi các đoạn liên quan vào LLM.
 - **Appearance Split View:** cấu hình branding, màu, font, avatar/logo, kích thước cửa sổ chat, light/dark, display rules theo thiết bị/URL/giờ làm việc; **Live Preview tương tác dùng đúng runtime của widget thật** (cùng `widget-core.js`) trên desktop/mobile.
 - **Contact Widget Builder:** thay thế danh sách kênh cũ bằng trình quản lý động: ba chế độ **Multi-channel Contact / AI Chat Only / Contact Only**, nút chính (icon/ảnh upload, màu, kích thước, bo góc, viền, bóng, hiệu ứng hover/click/mở, đổi icon khi mở, z-index), vô hạn kênh liên hệ, kéo-thả sắp xếp, ẩn theo desktop/mobile, bật/tắt, nhân bản, template Zalo/Messenger/WhatsApp/Facebook/Instagram/Telegram/TikTok/X/Hotline/Email/AI/Custom, cấu hình action độc lập với icon, **3 mức kế thừa default → widget → channel override**, upload logo có xử lý tự động. Kênh tùy chỉnh hoàn toàn (tên bất kỳ + logo + URL/action) hiển thị ngay, không cần code hay rebuild.
@@ -124,6 +124,7 @@ Bộ test hiện có **74 ca** (chạy `node --test`): API test dùng một Open
 - [Migration từ phiên bản cũ](docs/MIGRATION.md)
 - [Báo cáo kiểm thử & QA giao diện](docs/QA-REPORT.md)
 - [Lead Capture: thiết kế, email, đồng ý dữ liệu cá nhân & lưu ý pháp lý](docs/LEAD-CAPTURE.md)
+- [Knowledge Base: tải nhiều tệp, giới hạn dung lượng & kiểm thử](docs/KNOWLEDGE-UPLOAD.md)
 
 ## Cấu hình & giới hạn cần biết
 

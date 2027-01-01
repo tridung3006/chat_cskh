@@ -119,7 +119,13 @@ app.use((error, req, res, _next) => {
   let status = Number(error?.status) || 500;
   let code = error?.code || 'INTERNAL_ERROR';
   let message = error?.message || 'Đã xảy ra lỗi máy chủ.';
-  if (error?.type === 'entity.too.large') { status = 413; code = 'PAYLOAD_TOO_LARGE'; message = 'Dữ liệu hoặc tệp tải lên vượt quá giới hạn cho phép.'; }
+  if (error?.type === 'entity.too.large') {
+    status = 413;
+    if (req.path.endsWith('/knowledge/upload')) {
+      code = 'FILE_TOO_LARGE';
+      message = `Tệp vượt quá dung lượng cho phép (tối đa ${Math.floor(config.uploadMaxBytes / 1024 / 1024)} MB mỗi tệp).`;
+    } else { code = 'PAYLOAD_TOO_LARGE'; message = 'Dữ liệu hoặc tệp tải lên vượt quá giới hạn cho phép.'; }
+  }
   else if (error instanceof SyntaxError && error.status === 400 && 'body' in error) { status = 400; code = 'INVALID_JSON'; message = 'JSON không hợp lệ.'; }
   else if (status >= 500) { code = 'INTERNAL_ERROR'; message = 'Đã xảy ra lỗi máy chủ. Vui lòng thử lại.'; }
   if (error?.retryAfter) res.setHeader('Retry-After', String(error.retryAfter));
