@@ -244,6 +244,13 @@ export function AIConfig() {
             </div>
           </section>
           <section className="panel">
+            <div className="panel-head"><div><h2 className="section-title">Nguồn tham khảo trong câu trả lời</h2><p className="section-desc">Kiểm soát khối “Nguồn tham khảo” dưới câu trả lời của bot trong widget khách hàng.</p></div></div>
+            <div className="panel-pad stack">
+              <Switch checked={draft.conversation.showSources !== false} onChange={value => updateConv({ showSources: value })} label={draft.conversation.showSources !== false ? 'Đang hiển thị nguồn tham khảo' : 'Đã ẩn nguồn tham khảo'} />
+              <div className="hint">Bật: widget hiển thị tên nguồn tài liệu đã truy xuất dưới câu trả lời. Tắt: widget ẩn hoàn toàn khối “Nguồn tham khảo” và API công khai không trả metadata nguồn; nguồn đã truy xuất vẫn được lưu trong lịch sử Hội thoại cho quản trị viên đối soát. Cần <strong>Lưu nháp</strong> rồi <strong>Publish</strong> để áp dụng cho widget.</div>
+            </div>
+          </section>
+          <section className="panel">
             <div className="panel-head"><div><h2 className="section-title">Giờ làm việc</h2><p className="section-desc">Dùng cho thông báo ngoài giờ và tùy chọn chỉ hiển thị widget theo giờ làm việc trong tab Giao diện.</p></div><Switch checked={draft.conversation.businessHours.enabled} onChange={value => updateHours({ enabled: value })} label={draft.conversation.businessHours.enabled ? 'Đang bật' : 'Đang tắt'} /></div>
             <div className="panel-pad stack">
               <div className="form-grid cols-3">

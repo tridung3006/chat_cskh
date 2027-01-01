@@ -38,6 +38,7 @@ export function defaultConfig(botName = 'Trợ lý tư vấn') {
       quickReplies: [],
       fallbackMessage: 'Xin lỗi, tôi chưa tìm thấy thông tin phù hợp trong tài liệu của website. Bạn có thể diễn đạt lại hoặc liên hệ bộ phận hỗ trợ để được giúp đỡ.',
       offlineMessage: 'Hiện đang ngoài giờ làm việc. Bạn vẫn có thể gửi câu hỏi hoặc liên hệ các kênh hỗ trợ bên dưới.',
+      showSources: true,
       businessHours: {
         enabled: false,
         timezone: 'Asia/Ho_Chi_Minh',
@@ -196,6 +197,7 @@ export function normalizeBotConfig(input, current, { botName = 'Trợ lý tư v�
     quickReplies: list(srcConv.quickReplies ?? bConv.quickReplies, 8).map(cleanQuickReply).filter(Boolean),
     fallbackMessage: text(srcConv.fallbackMessage, 1000) || bConv.fallbackMessage || defaultConfig(botName).conversation.fallbackMessage,
     offlineMessage: text(srcConv.offlineMessage, 500, bConv.offlineMessage),
+    showSources: bool(srcConv.showSources, bConv.showSources ?? true),
     businessHours: cleanBusinessHours(srcConv.businessHours, bConv.businessHours)
   };
 
@@ -325,6 +327,7 @@ export function publicWidgetConfig(configValue, bot, assetBasePath = '/api/publi
     offlineMessage: configValue.conversation.offlineMessage,
     fallbackMessage: configValue.conversation.fallbackMessage,
     businessHours: configValue.conversation.businessHours,
+    showSources: configValue.conversation.showSources !== false,
     leadCapture: publicLeadCaptureConfig(configValue.leadCapture, { version: bot.publishedVersion || 0 })
   };
 }

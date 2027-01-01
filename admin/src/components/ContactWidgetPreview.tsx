@@ -20,6 +20,7 @@ export const ContactWidgetPreview = memo(function ContactWidgetPreview({ config,
       welcomeMessage: config.conversation.welcomeMessage, suggestedQuestions: config.conversation.suggestedQuestions,
       quickReplies: config.conversation.quickReplies.map(reply => ({ id: reply.id, label: reply.label, reply: reply.url ? '' : (reply.reply || reply.label), url: reply.url || '' })),
       offlineMessage: config.conversation.offlineMessage, fallbackMessage: config.conversation.fallbackMessage, businessHours: config.conversation.businessHours,
+      showSources: config.conversation.showSources !== false,
       displayRules: a.displayRules, contactWidget, leadCapture: publicLeadCaptureConfig(config.leadCapture, { version: 0 })
     };
   }, [config, widgetId]);
