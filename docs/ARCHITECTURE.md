@@ -94,6 +94,7 @@ Thứ tự ưu tiên (3 cấp): system defaults trong module → `channelDefault
 - Nếu trích xuất lỗi (ví dụ URL trả HTTP 500) hoặc transaction lỗi: job `failed`, generation cũ vẫn là active. Source lỗi có `last_error`; UI có retry. Tắt toàn bộ nguồn → generation rỗng hợp lệ, không còn dữ liệu cũ.
 - Nguồn chính thức (`is_official`) được nhân điểm khi xếp hạng. Nguồn tắt không vào generation mới.
 - Job đang chạy dở khi restart được đánh dấu `failed` kèm hướng dẫn chạy lại; generation đã hoàn tất trước đó vẫn nguyên.
+- Tệp nguồn: `POST /api/bots/:botId/knowledge/upload` nhận raw body một tệp (signature + ext + worker parse, không lưu file gốc), giới hạn `KNOWLEDGE_UPLOAD_MAX_BYTES` mặc định 25 MiB và trả `limits` trong GET knowledge để UI biết trần (kèm `KNOWLEDGE_UPLOAD_MAX_FILES` mặc định 20 cho số tệp một lượt chọn). Admin chọn nhiều tệp thì gửi lần lượt từng request raw và mỗi tệp tạo một `knowledge_source`/job độc lập; đây là batch phía UI, không phải transaction nhiều tệp. Chi tiết [KNOWLEDGE-UPLOAD.md](KNOWLEDGE-UPLOAD.md).
 
 ### Retrieval
 

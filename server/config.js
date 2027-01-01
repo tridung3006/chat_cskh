@@ -15,6 +15,14 @@ const int = (name, fallback, min, max) => {
 
 const publicBaseUrl = (process.env.PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '');
 const dataDir = path.resolve(process.env.DATA_DIR || 'data');
+const LEGACY_UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+const MAX_KNOWLEDGE_UPLOAD_BYTES = 64 * 1024 * 1024;
+const legacyUploadMaxBytes = Number.parseInt(process.env.UPLOAD_MAX_BYTES || '', 10);
+// .env cũ từng có UPLOAD_MAX_BYTES=10485760 (mặc định cũ). Coi đó là mặc định lịch sử
+// và nâng lên 25 MB; giá trị custom khác vẫn được tôn trọng (tối đa 64 MB).
+const uploadMaxBytesFallback = Number.isFinite(legacyUploadMaxBytes) && legacyUploadMaxBytes !== LEGACY_UPLOAD_MAX_BYTES
+  ? Math.max(1024, Math.min(MAX_KNOWLEDGE_UPLOAD_BYTES, legacyUploadMaxBytes))
+  : 25 * 1024 * 1024;
 
 export const config = {
   nodeEnv,
@@ -54,7 +62,8 @@ export const config = {
   crawlConcurrency: int('CRAWL_CONCURRENCY', 2, 1, 8),
   indexMaxPages: int('INDEX_MAX_PAGES', 80, 1, 500),
   indexMaxCharacters: int('INDEX_MAX_CHARACTERS', 800000, 5000, 3000000),
-  uploadMaxBytes: int('UPLOAD_MAX_BYTES', 10 * 1024 * 1024, 1024, 25 * 1024 * 1024),
+  uploadMaxBytes: int('KNOWLEDGE_UPLOAD_MAX_BYTES', uploadMaxBytesFallback, 1024, MAX_KNOWLEDGE_UPLOAD_BYTES),
+  knowledgeUploadMaxFiles: int('KNOWLEDGE_UPLOAD_MAX_FILES', 20, 1, 100),
   autoMigrateLegacy: process.env.AUTO_MIGRATE_LEGACY !== 'false',
   defaultRetentionDays: int('DEFAULT_RETENTION_DAYS', 90, 1, 3650),
   logLevel: process.env.LOG_LEVEL || 'info'

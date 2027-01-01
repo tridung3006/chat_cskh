@@ -26,7 +26,8 @@ router.get('/', (req, res) => {
     sources: listKnowledgeSources(bot.id),
     summary: knowledgeSummary(bot),
     jobs: recentJobs,
-    activeJob: recentJobs.find(job => job.status === 'queued' || job.status === 'running') || null
+    activeJob: recentJobs.find(job => job.status === 'queued' || job.status === 'running') || null,
+    limits: { uploadMaxBytes: config.uploadMaxBytes, uploadMaxFiles: config.knowledgeUploadMaxFiles }
   });
 });
 

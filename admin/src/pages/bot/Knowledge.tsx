@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { AlertCircle, CheckCircle2, Clock3, Database, ExternalLink, Eye, FilePenLine, FileText, Globe2, Link2, ListChecks, Loader2, MessagesSquare, Network, Plus, RefreshCw, RotateCcw, Search, Trash2, Upload, X } from 'lucide-react';
 import { api, apiUpload } from '../../api';
 import { useAsyncData, useDocumentTitle, useInterval } from '../../hooks';
@@ -18,6 +18,16 @@ const sourceTypes: { value: SourceType; label: string; description: string; icon
 ];
 const sourceIcon = (type: SourceType) => sourceTypes.find(item => item.value === type)?.icon || FileText;
 const sourceLabel = (type: SourceType) => sourceTypes.find(item => item.value === type)?.label || type;
+const DEFAULT_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+const DEFAULT_UPLOAD_MAX_FILES = 20;
+const fileSizeLabel = (bytes: number) => bytes >= 1024 * 1024
+  ? `${(bytes / 1024 / 1024).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} MB`
+  : `${Math.max(1, Math.round(bytes / 1024)).toLocaleString('vi-VN')} KB`;
+const fileFingerprint = (file: File) => `${file.name}\u0000${file.size}\u0000${file.lastModified}`;
+type KnowledgePageData = {
+  sources: KnowledgeSource[]; summary: KnowledgeSummary; jobs: IndexingJob[]; activeJob: IndexingJob | null;
+  limits?: { uploadMaxBytes: number; uploadMaxFiles: number };
+};
 
 interface EditorState {
   id?: string; type: SourceType; name: string; isOfficial: boolean;
@@ -57,13 +67,16 @@ export function Knowledge() {
   const { bot } = useBot();
   useDocumentTitle(`${bot.name} · Knowledge Base`);
   const toast = useToast();
-  const state = useAsyncData(() => api<{ sources: KnowledgeSource[]; summary: KnowledgeSummary; jobs: IndexingJob[]; activeJob: IndexingJob | null }>(`/api/bots/${bot.id}/knowledge`), [bot.id]);
+  const state = useAsyncData(() => api<KnowledgePageData>(`/api/bots/${bot.id}/knowledge`), [bot.id]);
   const sources = state.data?.sources || [];
   const summary = state.data?.summary;
   const activeJob = state.data?.activeJob;
+  const uploadMaxBytes = state.data?.limits?.uploadMaxBytes || DEFAULT_UPLOAD_MAX_BYTES;
+  const uploadMaxFiles = state.data?.limits?.uploadMaxFiles || DEFAULT_UPLOAD_MAX_FILES;
   useInterval(() => { state.reload(true); }, activeJob && (activeJob.status === 'queued' || activeJob.status === 'running') ? 1400 : null);
   const [editor, setEditor] = useState<EditorState | null>(null);
-  const [editingFile, setEditingFile] = useState<File | null>(null);
+  const [editingFiles, setEditingFiles] = useState<File[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number; fileName: string } | null>(null);
   const [editorError, setEditorError] = useState('');
   const [saving, setSaving] = useState(false);
   const [preview, setPreview] = useState<{ source: KnowledgeSource; docs: { title: string; url: string; text: string }[]; totalDocuments: number; totalCharacters: number; truncated: boolean } | null>(null);
@@ -76,21 +89,72 @@ export function Knowledge() {
   const [searching, setSearching] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const updateEditor = (patch: Partial<EditorState>) => setEditor(prev => prev ? { ...prev, ...patch } : prev);
-  const openNew = (type: SourceType = 'crawl') => { setEditor(newEditor(type)); setEditingFile(null); setEditorError(''); };
-  const openEdit = (source: KnowledgeSource) => { setEditor(editorFromSource(source)); setEditingFile(null); setEditorError(''); };
-  const closeEditor = () => { if (!saving) { setEditor(null); setEditingFile(null); setEditorError(''); } };
+  const openNew = (type: SourceType = 'crawl') => { setEditor(newEditor(type)); setEditingFiles([]); setEditorError(''); setUploadProgress(null); };
+  const openEdit = (source: KnowledgeSource) => { setEditor(editorFromSource(source)); setEditingFiles([]); setEditorError(''); setUploadProgress(null); };
+  const closeEditor = () => { if (!saving) { setEditor(null); setEditingFiles([]); setEditorError(''); setUploadProgress(null); } };
+  const addSelectedFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const chosen = Array.from(event.target.files || []);
+    event.target.value = '';
+    if (!chosen.length) return;
+    const existing = new Set(editingFiles.map(fileFingerprint));
+    const additions = chosen.filter(file => !existing.has(fileFingerprint(file)));
+    if (!additions.length) { setEditorError('Các tệp vừa chọn đã có trong danh sách chờ tải lên.'); return; }
+    const next = [...editingFiles, ...additions];
+    if (next.length > uploadMaxFiles) {
+      setEditorError(`Mỗi lần chỉ có thể chọn tối đa ${uploadMaxFiles} tệp. Hiện đã chọn ${editingFiles.length}, không thêm ${next.length - editingFiles.length} tệp mới. Hãy bỏ bớt rồi chọn lại.`);
+      return;
+    }
+    const tooLarge = next.filter(file => file.size > uploadMaxBytes);
+    setEditingFiles(next);
+    setEditorError(tooLarge.length ? `${tooLarge.length} tệp vượt quá giới hạn ${fileSizeLabel(uploadMaxBytes)} mỗi tệp; hãy bỏ các tệp quá lớn trước khi tải lên.` : '');
+  };
+  const removeSelectedFile = (index: number) => {
+    setEditingFiles(prev => prev.filter((_, i) => i !== index));
+    setEditorError('');
+  };
 
   const saveSource = async (event?: FormEvent) => {
     event?.preventDefault();
     if (!editor) return;
     setEditorError('');
-    if (editor.type === 'file' && !editor.id && !editingFile) { setEditorError('Hãy chọn tệp tài liệu cần tải lên.'); return; }
+    const isNewFileUpload = editor.type === 'file' && !editor.id;
+    if (isNewFileUpload) {
+      if (!editingFiles.length) { setEditorError('Hãy chọn ít nhất một tệp tài liệu cần tải lên.'); return; }
+      if (editingFiles.length > uploadMaxFiles) { setEditorError(`Mỗi lần chỉ có thể tải lên tối đa ${uploadMaxFiles} tệp. Hãy bỏ bớt tệp rồi thử lại.`); return; }
+      const tooLarge = editingFiles.filter(file => file.size > uploadMaxBytes);
+      if (tooLarge.length) {
+        setEditorError(`${tooLarge.length > 1 ? `${tooLarge.length} tệp` : `Tệp “${tooLarge[0].name}”`} vượt quá giới hạn ${fileSizeLabel(uploadMaxBytes)} mỗi tệp. Hãy bỏ bớt hoặc nén/chia nhỏ tệp rồi thử lại.`);
+        return;
+      }
+    }
     setSaving(true);
     try {
-      if (editor.type === 'file' && !editor.id) {
-        const file = editingFile!;
-        const data = await apiUpload<{ source: KnowledgeSource; job: IndexingJob }>(`/api/bots/${bot.id}/knowledge/upload?isOfficial=${editor.isOfficial ? '1' : '0'}`, file, { 'Content-Type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name), 'x-file-type': file.type || 'application/octet-stream' });
-        toast.success(`Đã tải lên “${data.source.name}”. Đang trích xuất và lập chỉ mục.`);
+      if (isNewFileUpload) {
+        const files = editingFiles;
+        const failures: { file: File; message: string }[] = [];
+        let uploadedCount = 0;
+        // Upload lần lượt để mỗi tệp chỉ chiếm một vùng đệm và không làm tăng đột biến RAM máy chủ.
+        for (let index = 0; index < files.length; index++) {
+          const file = files[index];
+          setUploadProgress({ done: index, total: files.length, fileName: file.name });
+          try {
+            await apiUpload<{ source: KnowledgeSource; job: IndexingJob }>(`/api/bots/${bot.id}/knowledge/upload?isOfficial=${editor.isOfficial ? '1' : '0'}`, file, { 'Content-Type': 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name), 'x-file-type': file.type || 'application/octet-stream' });
+            uploadedCount++;
+          } catch (error) {
+            failures.push({ file, message: error instanceof Error ? error.message : 'Không thể tải lên tệp.' });
+          }
+        }
+        if (uploadedCount) await state.reload(true);
+        if (failures.length) {
+          setEditingFiles(failures.map(item => item.file));
+          setEditorError(`Đã tải lên ${uploadedCount}/${files.length} tệp. ${failures.map(item => `“${item.file.name}”: ${item.message}`).join('; ')}${uploadedCount ? ' Các tệp lỗi vẫn được giữ để bạn thử lại.' : ''}`);
+          if (uploadedCount) toast.info(`Đã tải lên ${uploadedCount} tệp; ${failures.length} tệp lỗi còn lại có thể thử lại.`);
+          return;
+        }
+        toast.success(files.length === 1
+          ? `Đã tải lên “${files[0].name}”. Đang trích xuất và lập chỉ mục.`
+          : `Đã tải lên ${files.length} tệp. Mỗi tệp là một nguồn riêng và đang được trích xuất, lập chỉ mục trong nền.`);
+        setEditor(null); setEditingFiles([]);
       } else {
         let config: any = {};
         if (editor.type === 'crawl') config = { startUrl: editor.startUrl.trim() || undefined, maxPages: editor.maxPages, maxDepth: editor.maxDepth, respectRobots: editor.respectRobots };
@@ -104,11 +168,11 @@ export function Knowledge() {
         if (editor.id) await api(`/api/bots/${bot.id}/knowledge/sources/${editor.id}`, { method: 'PATCH', body: JSON.stringify(body) });
         else await api(`/api/bots/${bot.id}/knowledge/sources`, { method: 'POST', body: JSON.stringify({ ...body, type: editor.type }) });
         toast.success(editor.id ? 'Đã cập nhật nguồn. Tác vụ lập chỉ mục mới đang được xếp hàng.' : 'Đã thêm nguồn. Đang trích xuất và lập chỉ mục trong nền.');
+        setEditor(null); setEditingFiles([]);
+        await state.reload(true);
       }
-      setEditor(null); setEditingFile(null);
-      await state.reload(true);
     } catch (error) { setEditorError(error instanceof Error ? error.message : 'Không thể lưu nguồn kiến thức.'); }
-    finally { setSaving(false); }
+    finally { setSaving(false); setUploadProgress(null); }
   };
   const toggleSource = async (source: KnowledgeSource) => {
     setBusyId(source.id);
@@ -226,10 +290,18 @@ export function Knowledge() {
             {editor.type === 'file' ? (
               <>
                 {editor.id ? <div className="notice info"><FileText size={15} aria-hidden /><span>Tệp đã được trích xuất và lưu nội dung văn bản. Để thay nội dung tệp, hãy tạo nguồn tệp mới; tại đây bạn có thể đổi tên, đánh dấu chính thức hoặc bật/tắt.</span></div> : <>
-                  <Field label="Tệp tài liệu" htmlFor="source-file" hint="Hỗ trợ PDF, DOCX, XLSX, TXT, CSV, Markdown. Tối đa 10 MB. Nội dung được đọc trong tiến trình riêng, giới hạn tài nguyên.">
-                    <input ref={fileInputRef} id="source-file" type="file" className="input" style={{ paddingTop: 5 }} accept=".pdf,.docx,.xlsx,.txt,.csv,.md,.markdown" onChange={event => { const file = event.target.files?.[0] || null; setEditingFile(file); if (file) updateEditor({ fileName: file.name, name: file.name.replace(/\.[^.]+$/, '') }); }} />
+                  <Field label="Tệp tài liệu" htmlFor="source-file" hint={`Hỗ trợ PDF, DOCX, XLSX, TXT, CSV, Markdown. Tối đa ${fileSizeLabel(uploadMaxBytes)} mỗi tệp; có thể chọn tối đa ${uploadMaxFiles} tệp trong một lượt. Nội dung được đọc trong tiến trình riêng, giới hạn tài nguyên.`}>
+                    <input ref={fileInputRef} id="source-file" type="file" className="input" style={{ paddingTop: 5 }} multiple accept=".pdf,.docx,.xlsx,.txt,.csv,.md,.markdown" disabled={saving} onChange={addSelectedFiles} />
                   </Field>
-                  {editingFile && <div className="notice"><FileText size={15} aria-hidden /><span><strong>{editingFile.name}</strong> · {(editingFile.size / 1024).toFixed(0)} KB. Tên nguồn sẽ là “{editor.name}”; có thể đổi tên sau khi tải lên.</span></div>}
+                  {editingFiles.length > 0 && <div className="panel panel-pad-sm" style={{ background: '#fafbfc' }}>
+                    <div className="row between wrap" style={{ gap: 8 }}><span className="strong small">Đã chọn {editingFiles.length}/{uploadMaxFiles} tệp</span><span className="small muted">Tổng {fileSizeLabel(editingFiles.reduce((sum, file) => sum + file.size, 0))}</span></div>
+                    <div className="stack sm" style={{ marginTop: 8 }}>{editingFiles.map((file, index) => <div className="row between" key={fileFingerprint(file)} style={{ gap: 8 }}>
+                      <div className="row" style={{ minWidth: 0, gap: 8 }}><FileText size={15} aria-hidden style={{ flexShrink: 0 }} /><div style={{ minWidth: 0 }}><div className="small strong" style={{ overflowWrap: 'anywhere' }}>{file.name}</div><div className="tiny muted">{fileSizeLabel(file.size)}</div></div></div>
+                      <IconButton icon={X} label={`Bỏ tệp ${file.name}`} disabled={saving} onClick={() => removeSelectedFile(index)} />
+                    </div>)}</div>
+                    <div className="hint" style={{ marginTop: 8 }}>Mỗi tệp sẽ là một nguồn riêng và được tải lên lần lượt, rồi trích xuất/lập chỉ mục trong nền. Có thể chọn thêm tệp khác để nối vào danh sách; tên nguồn lấy theo tên tệp và có thể đổi sau khi tải lên.</div>
+                  </div>}
+                  {uploadProgress && <div className="notice info" role="status"><span className="spinner" aria-hidden /><span>Đang tải lên {Math.min(uploadProgress.done + 1, uploadProgress.total)}/{uploadProgress.total}: <strong>{uploadProgress.fileName}</strong></span></div>}
                 </>}
                 {editor.id && <Field label="Tên nguồn" htmlFor="source-name"><input id="source-name" className="input" value={editor.name} onChange={event => updateEditor({ name: event.target.value })} maxLength={120} /></Field>}
               </>
