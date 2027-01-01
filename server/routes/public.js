@@ -8,7 +8,7 @@ import { ApiError, clientIp, consumeRateLimit, originFromRequest, sanitizeErrorM
 import { publicWidgetConfig } from '../bot-config.js';
 import { contactWidgetAiAllowed } from '../../shared/contact-widget.js';
 import { getPublishedConfig } from '../bot-service.js';
-import { searchBotKnowledge, publicSources } from '../rag.js';
+import { searchBotKnowledge, publicSources, adminSources } from '../rag.js';
 import { insertMessage, runModelTurn, recordFallbackReply } from '../chat.js';
 import { validateLeadValues } from '../../shared/lead-capture.js';
 import { findLeadBySubmission, getConsentVersionRow, createLeadSubmission, attemptLeadEmail } from '../lead-service.js';
@@ -166,7 +166,10 @@ router.post('/widget/:widgetId/chat', express.json({ limit: '64kb' }), async (re
     const userMessage = insertMessage({ botId: bot.id, conversationId, role: 'user', content: question });
     const results = searchBotKnowledge(bot, question, 6);
     const stream = body.stream === true;
-    const publicResultSources = publicSources(results);
+    const showSources = cfg.conversation.showSources !== false;
+    const publicResultSources = showSources ? publicSources(results) : [];
+    // Khi ẩn phía khách, lịch sử quản trị vẫn giữ nguồn đã truy xuất để đối soát.
+    const sourcesForStorage = showSources ? publicResultSources : adminSources(results);
     let payload;
     if (!results.length) {
       const fallback = recordFallbackReply({ bot, conversationId, userMessageId: userMessage.id, fallbackMessage: cfg.conversation.fallbackMessage, sourcesForMessage: [] });
@@ -174,7 +177,7 @@ router.post('/widget/:widgetId/chat', express.json({ limit: '64kb' }), async (re
     } else if (!stream) {
       const result = await runModelTurn({
         bot, configValue: cfg, conversationId, userMessageId: userMessage.id, question, results,
-        isPlayground: false, persist: true, sourcesForMessage: publicResultSources
+        isPlayground: false, persist: true, sourcesForMessage: sourcesForStorage
       });
       payload = { ...result, sources: result.ok ? publicResultSources : [] };
     }
@@ -197,7 +200,7 @@ router.post('/widget/:widgetId/chat', express.json({ limit: '64kb' }), async (re
       }
       const result = await runModelTurn({
         bot, configValue: cfg, conversationId, userMessageId: userMessage.id, question, results,
-        onToken: text => send('delta', { text }), isPlayground: false, persist: true, sourcesForMessage: publicResultSources
+        onToken: text => send('delta', { text }), isPlayground: false, persist: true, sourcesForMessage: sourcesForStorage
       });
       if (result.ok) {
         send('done', {
@@ -260,12 +263,13 @@ router.get('/widget/:widgetId/conversations/:conversationId', (req, res) => {
   verifyConversation(row, req.query.token, String(req.query.visitorId || '') || null);
   const feedbackRows = db.prepare('SELECT message_id, rating FROM feedback WHERE conversation_id = ?').all(row.id);
   const feedbackMap = new Map(feedbackRows.map(f => [f.message_id, f.rating]));
+  const showSources = req.publicConfig.conversation.showSources !== false;
   const messages = db.prepare('SELECT * FROM messages WHERE conversation_id = ? AND bot_id = ? ORDER BY rowid').all(row.id, bot.id).map(m => {
     let sources = [];
     try { sources = JSON.parse(m.sources_json || '[]') || []; } catch {}
     return {
       id: m.id, role: m.role, content: m.content, createdAt: m.created_at,
-      sources: sources.map(s => ({ id: String(s.id), title: s.title, url: s.url, official: Boolean(s.official) })),
+      sources: showSources ? sources.map(s => ({ id: String(s.id), title: s.title, url: s.url, official: Boolean(s.official) })) : [],
       errorCode: m.error_code || null, errorMessage: m.error_message || '',
       feedback: feedbackMap.get(m.id) || null, parentMessageId: m.parent_message_id || null
     };

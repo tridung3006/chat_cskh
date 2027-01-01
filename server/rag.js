@@ -69,9 +69,19 @@ export function ragContext(results) {
   return results.map((item, index) => `[Nguồn ${index + 1} | ${item.title}${item.url ? ` | ${item.url}` : ''}${item.official ? ' | Tài liệu chính thức' : ''}]\n${item.content}`).join('\n\n');
 }
 
+function uniqueSourceResults(results) {
+  const seen = new Set();
+  return (Array.isArray(results) ? results : []).filter(item => {
+    const key = item.sourceId ? `source:${item.sourceId}` : `title:${item.title || ''}|${item.url || ''}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function publicSources(results) {
-  return results.map(item => ({
-    id: String(item.id),
+  return uniqueSourceResults(results).map(item => ({
+    id: String(item.sourceId || item.id),
     title: item.title,
     url: item.url || '',
     official: Boolean(item.official)
@@ -79,7 +89,7 @@ export function publicSources(results) {
 }
 
 export function adminSources(results) {
-  return results.map(item => ({
+  return uniqueSourceResults(results).map(item => ({
     id: String(item.id),
     sourceId: item.sourceId,
     sourceName: item.sourceName,

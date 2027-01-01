@@ -249,6 +249,60 @@ test('Chat Studio API end-to-end: multi-bot, RAG isolation, streaming, permissio
       assert.equal((await publicRequest(base, botA.widgetId, '/chat', { origin: originB, body: { message: 'Mã ưu đãi Alpha?', visitorId: 'visitor_wrong_origin', stream: false } })).status, 403);
     });
 
+    await t.test('ẩn nguồn tham khảo khỏi widget/API công khai nhưng vẫn giữ cho quản trị, bật lại được; nguồn không trùng lặp', async () => {
+      const question = 'Mã ưu đãi của thương hiệu Alpha là gì?';
+      const longContent = 'Mã ưu đãi của thương hiệu Alpha là ALPHA-UNIQUE-9271. Chỉ áp dụng tại Alpha Shop cho đơn hàng hợp lệ. '.repeat(90);
+      const extraSource = await owner.post(`/api/bots/${botA.id}/knowledge/sources`, { type: 'text', name: 'FAQ Alpha nhiều đoạn', isOfficial: true, config: { title: 'FAQ Alpha nhiều đoạn', content: longContent } });
+      assert.equal(extraSource.status, 202);
+      let extraJob;
+      for (let i = 0; i < 160; i++) {
+        const knowledge = (await owner.get(`/api/bots/${botA.id}/knowledge`)).data;
+        const job = knowledge.jobs.find(item => item.id === extraSource.data.job.id);
+        if (job && ['completed', 'failed'].includes(job.status)) { extraJob = job; break; }
+        await sleep(50);
+      }
+      assert.equal(extraJob?.status, 'completed', JSON.stringify(extraJob));
+      const dedupAsk = await publicRequest(base, botA.widgetId, '/chat', { origin: originA, body: { message: question, visitorId: 'visitor_sources_deduped', stream: false } });
+      const dedupBody = await dedupAsk.json();
+      assert.equal(dedupBody.result.ok, true);
+      const multiChunkSources = dedupBody.result.sources.filter(source => source.title === 'FAQ Alpha nhiều đoạn');
+      assert.ok(multiChunkSources.length >= 1, 'multi-chunk source appears among displayed sources');
+      assert.equal(multiChunkSources.length, 1, 'one knowledge source is displayed once even when several of its chunks are retrieved');
+      assert.equal(new Set(dedupBody.result.sources.map(source => `${source.title}|${source.url || ''}`)).size, dedupBody.result.sources.length);
+      const fresh = (await owner.get(`/api/bots/${botA.id}`)).data.bot;
+      assert.equal(fresh.draftConfig.conversation.showSources, true, 'mặc định cũ vẫn hiển thị nguồn tham khảo');
+      const hiddenCfg = structuredClone(fresh.draftConfig); hiddenCfg.conversation.showSources = false;
+      assert.equal((await owner.patch(`/api/bots/${botA.id}/config`, { config: hiddenCfg })).status, 200);
+      assert.equal((await owner.post(`/api/bots/${botA.id}/publish`, { note: 'ẩn nguồn tham khảo' })).status, 200);
+      const pubCfg = await (await publicRequest(base, botA.widgetId, '/config', { method: 'GET', origin: originA })).json();
+      assert.equal(pubCfg.showSources, false);
+      const hiddenAsk = await publicRequest(base, botA.widgetId, '/chat', { origin: originA, body: { message: question, visitorId: 'visitor_hidden_sources_1', stream: false } });
+      assert.equal(hiddenAsk.status, 200); const hiddenBody = await hiddenAsk.json();
+      assert.equal(hiddenBody.result.ok, true); assert.deepEqual(hiddenBody.result.sources, []);
+      assert.ok(!JSON.stringify(hiddenBody).includes('FAQ Alpha chính thức'), 'public response must not leak hidden source metadata');
+      const adminDetail = (await owner.get(`/api/conversations/${hiddenBody.conversationId}`)).data.conversation;
+      const adminAssistant = adminDetail.messages.find(message => message.id === hiddenBody.result.messageId);
+      assert.ok(adminAssistant?.sources?.length >= 1, 'admin conversation audit still retains retrieved sources');
+      assert.ok(adminAssistant.sources.some(source => String(source.title || source.sourceName || '').includes('FAQ Alpha')));
+      const history = await publicRequest(base, botA.widgetId, `/conversations/${hiddenBody.conversationId}?token=${encodeURIComponent(hiddenBody.token)}&visitorId=visitor_hidden_sources_1`, { method: 'GET', origin: originA });
+      assert.equal(history.status, 200); const historyBody = await history.json();
+      assert.equal(historyBody.messages.find(message => message.id === hiddenBody.result.messageId).sources.length, 0, 'public conversation history must not leak hidden sources');
+      const hiddenStream = await publicRequest(base, botA.widgetId, '/chat', { origin: originA, body: { message: question, visitorId: 'visitor_hidden_sources_stream', stream: true } });
+      assert.equal(hiddenStream.status, 200); const hiddenEvents = parseSse(await hiddenStream.text());
+      assert.equal(hiddenEvents[0].event, 'start'); assert.deepEqual(hiddenEvents[0].data.sources, [], 'SSE start must not send hidden source metadata');
+      assert.ok(hiddenEvents.some(event => event.event === 'done'));
+
+      const freshShown = (await owner.get(`/api/bots/${botA.id}`)).data.bot;
+      const shownCfg = structuredClone(freshShown.draftConfig); shownCfg.conversation.showSources = true;
+      assert.equal((await owner.patch(`/api/bots/${botA.id}/config`, { config: shownCfg })).status, 200);
+      assert.equal((await owner.post(`/api/bots/${botA.id}/publish`, { note: 'hiện lại nguồn tham khảo' })).status, 200);
+      assert.equal((await (await publicRequest(base, botA.widgetId, '/config', { method: 'GET', origin: originA })).json()).showSources, true);
+      const shownAsk = await publicRequest(base, botA.widgetId, '/chat', { origin: originA, body: { message: question, visitorId: 'visitor_sources_shown', stream: false } });
+      const shownBody = await shownAsk.json();
+      assert.equal(shownBody.result.ok, true); assert.ok(shownBody.result.sources.length >= 1);
+      assert.equal(shownBody.result.sources.filter(source => source.title === 'FAQ Alpha nhiều đoạn').length, 1, 'source entries are unique instead of one per retrieved chunk');
+    });
+
     await t.test('streaming SSE, lịch sử có mã truy cập riêng, feedback, sự kiện kênh liên hệ, CSV', async () => {
       const res = await publicRequest(base, botA.widgetId, '/chat', { origin: originA, body: { message: 'Mã ưu đãi của thương hiệu Alpha là gì?', visitorId: 'visitor_alpha_stream', pageUrl: `${originA}/ao`, stream: true } });
       assert.equal(res.status, 200); assert.ok((res.headers.get('content-type') || '').includes('text/event-stream'));

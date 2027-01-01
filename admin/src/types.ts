@@ -49,7 +49,7 @@ export interface ContactWidgetConfig {
 export interface BusinessHours { enabled: boolean; timezone: string; days: number[]; start: string; end: string; }
 export interface BotConversationConfig {
   welcomeMessage: string; suggestedQuestions: string[]; quickReplies: QuickReply[];
-  fallbackMessage: string; offlineMessage: string; businessHours: BusinessHours;
+  fallbackMessage: string; offlineMessage: string; showSources: boolean; businessHours: BusinessHours;
 }
 export interface BotAppearance {
   title: string; subtitle: string; theme: 'light' | 'dark';
